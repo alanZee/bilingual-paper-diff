@@ -1,0 +1,78 @@
+/* 同一份排版用于屏幕与打印。审阅行的两栏从同一高度开始。 */
+:root {
+  --ink:#14191b; --muted:#495f65; --accent:#00665f; --rule:#cddad8;
+  --sans:system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+}
+* {box-sizing:border-box}
+body {margin:0; background:#eff3f2; color:var(--ink); font:16px/1.5 var(--sans)}
+main {margin:32px auto; max-width:1250px; padding:36px 4%; background:white; border-top:4px solid var(--accent)}
+.mast, .meta, nav {display:flex; align-items:center; flex-wrap:wrap; gap:6px 15px; font-size:.86em}
+.mast {justify-content:space-between; color:var(--accent)}
+.mast span {margin-left:10px; font:600 .85em var(--sans); letter-spacing:.16em}
+.key {display:flex; gap:16px; color:black}
+h1 {font:600 1.65em/1.35 var(--sans); margin:.58em 0 .42em; letter-spacing:-.015em}
+.meta {color:var(--muted); margin-bottom:1.55em; gap:6px 10px}
+.meta span {margin-left:auto}
+.meta b {font-weight:550}
+nav {position:sticky; top:0; background:white; padding:9px 0; gap:5px; border-top:1px solid var(--rule)}
+nav label {padding:6px 13px; cursor:pointer; border-radius:5px; color:var(--muted)}
+nav input {position:absolute; opacity:0; width:1px; height:1px}
+nav input:checked + label {background:var(--accent); color:white}
+nav input:focus-visible + label {outline:2px solid #15559d; outline-offset:2px}
+nav label:last-child {margin-left:auto; border:1px solid var(--rule)}
+table {table-layout:fixed; border-collapse:collapse; width:100%}
+.index {width:9%}
+th, td {text-align:left; vertical-align:top; padding:.85em 1em; border-bottom:1px solid var(--rule); overflow-wrap:anywhere}
+th {color:var(--muted); font:500 .8em/1.65 var(--sans); font-variant-numeric:tabular-nums}
+th:first-child {padding-left:.4em; padding-right:.25em}
+thead th {border-top:1.5px solid var(--accent); color:var(--accent); font-size:.9em; font-weight:650; padding-block:.52em}
+tbody th {padding-top:1.4em}
+td {font:1.18em/1.62 "Times New Roman","Liberation Serif",serif; color:#000}
+td[lang="zh-Hans"] {font:1em/1.9 "Times New Roman","Liberation Serif","Songti SC","Noto Serif CJK SC",SimSun,"PingFang SC",serif}
+td + td, thead th:last-child {border-left:1px solid var(--rule)}
+td div {white-space:pre-wrap}
+small {display:block; margin-top:.45em; font:normal .82em/1.6 var(--sans); color:var(--muted)}
+.heading {background:#f1f6f5; break-after:avoid}
+.heading td {font:650 1.02em/1.65 var(--sans); padding-block:.56em}
+.heading th {padding-top:.76em}
+.caption {font-size:.94em}
+.equation td {font-family:"Cambria Math","STIX Two Math",serif}
+del {color:#b51f2b; text-decoration:line-through; text-decoration-thickness:.085em; text-decoration-skip-ink:none}
+ins {color:#15559d; text-decoration:none}
+del + ins {margin-inline-start:.28em}
+.block del + ins {display:block; margin:0}
+.block del {display:block}
+@media screen {
+  main:has(#old:checked) table ins, main:has(#new:checked) table del,
+  main:has(#old:checked) .added, main:has(#new:checked) .removed,
+  main:has(#only:checked) .same:not(.heading) {display:none}
+  main:has(#old:checked,#new:checked) td :is(del,ins) {color:inherit; text-decoration:none; margin:0}
+}
+@media screen and (max-width:740px) {
+  body {font-size:15px}
+  main {margin:0; padding:18px}
+  .meta span {width:100%}
+  nav label {padding:6px 8px}
+  thead, colgroup {display:none}
+  table, tbody, tr, td, th {display:block}
+  tr {border-top:1px solid var(--rule); padding:.7em 0}
+  th, td, .heading th, .heading td, td + td {padding:.2em .4em; border:none}
+  tbody th {color:var(--accent)}
+}
+@page {
+  size:A4 landscape; margin:13mm 15mm 15mm;
+  @bottom-right {content:counter(page) " / " counter(pages); font:9pt sans-serif; color:#495f65}
+}
+@media print {
+  body {background:white; font-size:11pt; print-color-adjust:exact; -webkit-print-color-adjust:exact}
+  main {padding:0; margin:0; max-width:none; border:none}
+  nav {display:none}
+  header {break-inside:avoid; break-after:avoid}
+  h1 {font-size:17pt}
+  .meta {margin-bottom:1em}
+  tr {break-inside:avoid}
+  td {font-size:12.3pt; padding:.69em .82em; line-height:1.50}
+  td[lang="zh-Hans"] {font-size:10.7pt; line-height:1.73; padding-top:.81em}
+  tbody th {padding-top:1.14em}
+  .heading td {font-size:11pt; padding-block:.48em}
+}

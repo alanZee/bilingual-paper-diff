@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "title": "Leaf temperature after rainfall · 雨后叶温",
+  "before": "Draft 1",
+  "after": "Draft 2",
+  "translation": "示例译文 · 数据为虚构",
+  "rows": [
+    {
+      "label": "§ 2",
+      "kind": "heading",
+      "en": ["Measurements", "Field measurements"],
+      "zh": ["测量方法", "野外测量方法"]
+    },
+    {
+      "label": "2.1",
+      "en": ["We measured leaf temperature at six sites every 30 minutes.", "We measured leaf temperature at six shaded sites every 15 minutes."],
+      "zh": ["我们每隔 30 分钟测量六个地点的叶温。", "我们每隔 15 分钟测量六个遮阴地点的叶温。"]
+    },
+    {
+      "label": "2.2",
+      "en": ["The same sensors recorded air temperature throughout the study.", "The same sensors recorded air temperature throughout the study."],
+      "zh": ["整个研究期间，均由同一批传感器记录气温。", "整个研究期间，均由同一批传感器记录气温。"]
+    },
+    {
+      "label": "2.3",
+      "kind": "equation",
+      "en": ["ΔT(t) = T(t) − T(−30 min)", "ΔT(t) = T(t) − T(−15 min)"],
+      "zh": ["ΔT(t) = T(t) − T(−30 min)", "ΔT(t) = T(t) − T(−15 min)"]
+    },
+    {
+      "label": "§ 3",
+      "kind": "heading",
+      "en": ["Results", "Results"],
+      "zh": ["结果", "结果"]
+    },
+    {
+      "label": "3.1",
+      "whole": true,
+      "en": ["Rainfall reduced leaf temperature by 2.4 °C at all sites.", "After rainfall, mean leaf temperature fell by 2.1 °C at five sites."],
+      "zh": ["降雨使所有地点的叶温降低了 2.4 °C。", "降雨后，五个地点的平均叶温下降了 2.1 °C。"]
+    },
+    {
+      "label": "3.2",
+      "en": ["", "At the sixth site, leaf temperature changed by less than 0.2 °C."],
+      "zh": ["", "第六个地点的叶温变化小于 0.2 °C。"]
+    },
+    {
+      "label": "3.3",
+      "en": ["The cooling persisted overnight.", ""],
+      "zh": ["降温持续了一整夜。", ""]
+    },
+    {
+      "label": "Fig. 1",
+      "kind": "caption",
+      "en": ["Leaf temperature after rainfall.", "Change in leaf temperature since the last reading before rainfall."],
+      "zh": ["雨后叶温。", "相对于降雨前最后一次读数的叶温变化。"]
+    }
+  ]
+}

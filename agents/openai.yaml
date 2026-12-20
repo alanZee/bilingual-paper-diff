@@ -1,0 +1,4 @@
+interface:
+  display_name: "学术-修订审阅稿"
+  short_description: "生成英汉逐段对齐、带红色删除线和蓝色新增标记的论文审阅稿，支持 PDF 与离线 HTML"
+  default_prompt: "用 $bilingual-paper-diff 将两版论文制成左英右中的修订审阅稿，输出 PDF 和可离线阅读的 HTML。"

@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+# 本地审阅材料只放在仓库外或以下目录
+/private/
+/output/
