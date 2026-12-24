@@ -248,7 +248,7 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
   <button id="printProof">导出 PDF</button>
 </nav>
 <div id="desk">
-  <button id="contents" aria-expanded="false" aria-controls="toc">目录</button>
+  <button id="contents" aria-expanded="true" aria-controls="toc">目录</button>
   <div class="group filter" role="group" aria-label="展示范围">
     <button id="all" aria-pressed="true">全文</button><button id="only" aria-pressed="false">仅看修订处</button>
   </div>
@@ -260,9 +260,11 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
 </header>
 <div id="noteNotice" role="status" aria-atomic="true"></div>
 <div id="undoNotice" role="status" hidden>批注已删除<button id="undoDelete">撤销</button></div>
-<aside id="toc" hidden aria-label="稿件目录"></aside>
 <aside id="panel" aria-label="审阅详情" hidden></aside>
+<div class="reader">
+<aside id="toc" aria-label="稿件目录"></aside>
 <main>{body}{extra}<p id="none" hidden>没有待审修改。</p></main>
+</div>
 <footer>{layout}　·　中文来源　{translation}</footer>
 <script type="application/json" id="settings">{settings}</script>\n<script>{script}</script>
 </body>

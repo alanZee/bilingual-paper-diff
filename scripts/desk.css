@@ -6,7 +6,7 @@
 #desk .group button[aria-pressed=true],#desk #createNote.ready,#panel :is(#approve,#saveNote) {color:white;background:var(--accent)}
 #status {color:#526c73;font-size:12px;flex:1;min-width:8px}
 button:disabled {opacity:.4;cursor:default}
-#toc,#panel {position:fixed;right:12px;top:var(--bar,122px);width:min(348px,94vw);z-index:3;max-height:calc(97vh - var(--bar,122px));
+#panel {position:fixed;right:12px;top:var(--bar,122px);width:min(348px,94vw);z-index:3;max-height:calc(97vh - var(--bar,122px));
   overflow:auto;overscroll-behavior:contain;padding:0 17px 18px;color:#18343c;background:white;
   box-shadow:0 8px 40px #10243430;border:1px solid #d1dadd;border-radius:10px;overflow-wrap:anywhere}
 #toc .panel-head,#panel .panel-head {display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:white;
@@ -127,10 +127,36 @@ body:has(#old:checked,#new:checked) .graphic-pair :is(del,ins),
 @media print {
   .paper .unit:is(.equation,:has(.graphic-pair)) {font-size:11.5pt;line-height:1.37}
 }
-#toc {left:12px;right:auto;width:min(380px,94vw);font:14px/1.42 system-ui,sans-serif}
-#toc .toc-item {display:block;width:100%;text-align:left;line-height:1.45;padding:7px 6px 7px calc(6px + var(--depth)*16px);white-space:normal;border:0}
-#toc .toc-item:hover,#toc .toc-item:focus {background:#e6f1f3}
-#toc .toc-item.toc-root {font-weight:650}
+@media screen {
+  .reader {display:flex;align-items:flex-start}
+  .reader .paper,.reader .page-wrap {min-width:0}
+  .reader main {min-width:0;flex:1;margin-inline:auto;padding-inline:1.6vw}
+  .reader #toc:not([hidden])+main .paper {padding:clamp(20px,2.6vw,56px)}
+  #contents[aria-expanded=true] {color:#184f5d;background:#e6f1f3;border-color:#b9d2d6}
+  #toc {position:sticky;top:calc(var(--bar,122px) - 6px);
+    height:calc(100vh - var(--bar,122px) + 6px);height:calc(100dvh - var(--bar,122px) + 6px);
+    flex:0 0 clamp(215px,21vw,320px);min-width:0;overflow:auto;overscroll-behavior:contain;
+    padding:0 12px 18px;background:#fcfdfd;border-inline-end:1px solid #d1dadd;
+    color:#20363f;font:14px/1.42 var(--sans);scrollbar-width:thin}
+  #toc .panel-head {padding:14px 6px 11px;margin-bottom:8px;z-index:1;background:#fcfdfd}
+  #toc .panel-head button {font-size:12px;padding:3px 9px}
+  #toc .toc-item {display:block;width:100%;text-align:left;background:transparent;
+    font:400 13px/1.45 var(--sans);padding:7px 7px 7px calc(7px + var(--depth)*13px);
+    white-space:normal;overflow-wrap:anywhere;border:0}
+  #toc .toc-item.toc-root {font-weight:650;margin-top:4px;color:#20363f}
+  #toc .toc-item.removed-title {color:#826369}
+  #toc .toc-item:is(:hover,:focus-visible) {background:#edf2f5}
+  #toc .toc-item[aria-current] {background:#dfedf0;color:#124957;box-shadow:inset 3px 0 #216779}
+  @media (max-width:1100px) {
+    .reader #toc:not([hidden])+main .spread {column-gap:12px}
+    .reader #toc:not([hidden])+main .paper {padding:18px}
+  }
+  @media (max-width:680px) {
+    .reader {display:block}
+    #toc {position:relative;top:auto;max-height:28vh;height:auto;border-bottom:1px solid #d1dadd}
+    .reader main {padding:0}
+  }
+}
 .paper .unit,.page-wrap {scroll-margin-top:calc(var(--bar,122px) + 12px)}
 .paper .unit {min-width:0;overflow-wrap:anywhere}
 .tex-textbf {font-weight:bold}

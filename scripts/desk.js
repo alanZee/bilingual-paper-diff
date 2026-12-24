@@ -382,23 +382,60 @@
     }
   };
   const toc=one('#toc'), contents=one('#contents');
+  let links=[], currentLink, frame;
+  function markCurrent(selected){
+    if(!selected || currentLink===selected)return;
+    currentLink?.removeAttribute('aria-current');
+    currentLink=selected;
+    selected.setAttribute('aria-current','location');
+    if(!toc.matches(':hover,:focus-within')){
+      const y=selected.offsetTop;
+      if(y<toc.scrollTop+58 || y+selected.offsetHeight>toc.scrollTop+toc.clientHeight)
+        toc.scrollTop=y-70;
+    }
+  }
+  function trackSection(){
+    if(toc.hidden || frame)return;
+    frame=requestAnimationFrame(()=>{
+      frame=null;
+      let active;
+      const top=one('header').offsetHeight+35;
+      for(const [link,target] of links){
+        if(!visible(target))continue;
+        if(target.getBoundingClientRect().top>top)break;
+        active=link;
+      }
+      markCurrent(active||links[0]?.[0]);
+    });
+  }
+  function toggleToc(){
+    const top=one('header').offsetHeight;
+    const anchor=many('.paper .unit,.page-wrap',main).find(u=>visible(u)&&u.getBoundingClientRect().bottom>top);
+    const y=anchor?.getBoundingClientRect().top;
+    if(toc.hidden)openToc();else hideToc();
+    if(anchor&&scrollY>0)window.scrollBy(0,anchor.getBoundingClientRect().top-y);
+    trackSection();
+  }
   function hideToc(){
     toc.hidden=true;
     contents.setAttribute('aria-expanded','false');
   }
   function openToc(){
-    close();
+    links=[];currentLink=null;
+    const oldScroll=toc.scrollTop;
     toc.replaceChildren();
     const top=el('div','',toc);top.className='panel-head';
-    el('strong','目录',top);button('收起',hideToc,'',top);
+    el('strong','目录',top);button('收起',toggleToc,'',top);
     const item=(level,title,target)=>{
       if(!target || !title)return;
       const link=button(title,()=>{
-        hideToc();
         if(filtered && target.classList.contains('omit'))setFilter(false);
         target.scrollIntoView({block:'start',behavior:'instant'});
+        markCurrent(link);
       },'',toc);
+      links.push([link,target]);
       link.className=level===1?'toc-item toc-root':'toc-item';
+      if(title.startsWith('− '))link.classList.add('removed-title');
       link.style.setProperty('--depth',Math.max(0,level-1));
     };
     if(view()==='pages'||native){
@@ -434,21 +471,23 @@
     }
     if(!one('.toc-item',toc))el('p','本稿未识别到章节标题。',toc);
     toc.hidden=false;contents.setAttribute('aria-expanded','true');
-    toc.scrollTop=0;
+    toc.scrollTop=oldScroll;trackSection();
   }
-  contents.onclick=()=>toc.hidden?openToc():hideToc();
+  contents.onclick=toggleToc;
+  window.addEventListener('scroll',trackSection,{passive:true});
+  window.addEventListener('resize',trackSection);
+  document.addEventListener('reviewupdate',()=>{if(!toc.hidden)openToc()});
   // Capture before the clicked revision opens its own details.
   function dismissOutside(ev){
     if(!panel.hidden&&!panel.contains(ev.target))close();
-    if(!toc.hidden&&!toc.contains(ev.target)&&!contents.contains(ev.target))hideToc();
   }
   document.addEventListener('pointerdown',dismissOutside,true);
   document.addEventListener('click',dismissOutside,true);
   one('#printProof').onclick=()=>window.print();
-  document.addEventListener('keydown',ev=>{if(ev.key==='Escape'){close();hideToc()}});
+  document.addEventListener('keydown',ev=>{if(ev.key==='Escape'){if(!panel.hidden)close();else if(!toc.hidden)toggleToc()}});
   document.addEventListener('change',ev=>{
     if(!ev.target.matches('input[type=radio]'))return;
-    if(ev.target.name==='proof')return;
+    if(ev.target.name==='proof'){if(!toc.hidden)openToc();return}
     if(!['block','inline'].includes(view()))filtered=false;
     update();
   });
