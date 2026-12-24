@@ -2,6 +2,8 @@
 import base64
 from io import BytesIO
 import re
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -14,11 +16,23 @@ import render
 
 
 class PageTests(unittest.TestCase):
-    @unittest.skipUnless(find_spec("PIL"), "可选图像组件")
-    def test_published_pages_have_visible_marks(self):
-        from PIL import Image
-        html = (Path(__file__).resolve().parents[1] / "examples" / "review.html").read_text(
+    def test_interactive_example(self):
+        page = (Path(__file__).resolve().parents[1] / "examples" / "review.html").read_text(
             encoding="utf-8")
+        for anchor in ['id="settings"', 'id="typeset"', 'id="printProof"', 'id="only"',
+                       'class="page-text en"', 'data-edit="', 'id="createNote"', 'results.tex',
+                       '本轮修改前', 'Synthetic data', '雨后叶温']:
+            self.assertTrue(anchor in page, anchor)
+
+    @unittest.skipUnless(shutil.which("xelatex") and find_spec("PIL") and find_spec("pypdfium2"),
+                         "可选 XeLaTeX 原版模板")
+    def test_typeset_pages_have_visible_marks(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(__file__).resolve().parents[1] / "examples" / "typeset.py"
+            subprocess.run([sys.executable, str(path), "--out", str(Path(tmp)/"review")],
+                           check=True, stdout=subprocess.DEVNULL)
+            html = (Path(tmp)/"review.html").read_text(encoding="utf-8")
         expected = {"inline": {"fff0ef", "e4f7ed"},
                     "block": {"fff1f0", "ecf8f3", "ffc9c5", "b7ecd0"}}
         palette = set.union(*expected.values())

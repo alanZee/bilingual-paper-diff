@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""从本轮动笔前的工作区生成审阅稿。只读手稿，不修改 Git 索引。"""
+import argparse
+from dataclasses import dataclass
+from datetime import datetime
+from difflib import SequenceMatcher
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import tempfile
+
+import render
+
+
+def digest(value):
+    return sha256(value.encode()).hexdigest()[:24]
+
+
+def git(root, *args, codes=(0,)):
+    proc = subprocess.run(["git", "--no-optional-locks", "-C", str(root), *args],
+                          capture_output=True)
+    if proc.returncode not in codes:
+        raise ValueError(proc.stderr.decode(errors="replace")[:400])
+    return proc.stdout.decode("utf-8")
+
+
+def save(path, body):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(body.encode("utf-8"))
+    os.replace(f.name, path)
+
+
+INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
+CHINESE = re.compile(r"^\s*%\s*中文\s*[:：]\s?(.*)$")
+TITLE = re.compile(r"^\\(title|author|date|section|subsection|subsubsection|chapter|caption)\*?\{(.+)\}$")
+ENV = re.compile(r"^\\begin\{(align\*?|gather\*?|equation\*?|multline\*?|tabular\*?|tabularx|array|verbatim|algorithmic)\}")
+
+
+def include(line):
+    return INPUT.findall(re.split(r"(?<!\\)%", line, 1)[0])
+
+
+def filename(name):
+    if not name or any(x in name for x in ("\\", "#", "\0")) or Path(name).is_absolute() or ".." in Path(name).parts:
+        raise ValueError("只读取手稿目录内的静态相对引用 · " + name)
+    return Path(name if Path(name).suffix else name + ".tex").as_posix()
+
+
+def collect(main, base=None):
+    root, files = main.parent, {}
+    prefix = git(root, "rev-parse", "--show-prefix").strip()
+
+    def read(name, parents):
+        if name in parents:
+            raise ValueError("循环引用 · " + name)
+        if name in files:
+            return
+        path = root / name
+        if not path.resolve().is_relative_to(root):
+            raise ValueError("引用超出手稿目录 · " + name)
+        if base:
+            revision = ("" if base == "index" else base) + ":" + prefix + name
+            try:
+                text = git(root, "show", revision)
+            except ValueError as e:
+                raise ValueError(f"{base} 中无法读取 {name}") from e
+        else:
+            text = path.read_bytes().decode("utf-8")
+        files[name] = text
+        if name.lower().endswith(".tex"):
+            for line in text.splitlines():
+                for target in include(line):
+                    read(filename(target), parents + [name])
+    read(main.name, [])
+    return files
+
+
+def patch(before, after):
+    with tempfile.TemporaryDirectory() as d:
+        for directory, contents in (("before", before), ("current", after)):
+            for name, value in contents.items():
+                if filename(name) != name:
+                    raise ValueError("底稿中的文件名无效")
+                p = Path(d, directory, name)
+                p.parent.mkdir(exist_ok=True, parents=True)
+                p.write_bytes(value.encode("utf-8"))
+        return git(d, "-c", "core.quotePath=false", "diff", "--no-index", "--no-color",
+                   "--no-ext-diff", "--no-textconv", "--", "before", "current", codes=(0, 1))
+
+
+@dataclass
+class Unit:
+    file: str
+    line: int
+    raw: str
+    en: str
+    zh: str = ""
+    kind: str = "text"
+    role: str = "text"
+
+
+def parse(files, entry):
+    """按实际引用顺序读取。保留未识别的 LaTeX，不解析任意命令。"""
+    units = []
+    visited = set()
+
+    def visit(name):
+        if name in visited:
+            raise ValueError("不支持同一子文件在多个位置展开 · " + name)
+        visited.add(name)
+        tex = name.lower().endswith(".tex")
+        lines = files[name].splitlines()
+        begin = next((i for i,line in enumerate(lines) if line.strip().startswith("\\begin{document}")), -1)
+        abstract = False
+        i = 0
+        while i < len(lines):
+            start, line = i, lines[i].strip()
+            i += 1
+            if not line:
+                continue
+            kind = role = "text"
+            value = line
+            heading = TITLE.match(line) if tex else re.match(r"^(#{1,6})\s+(.+)$", line)
+            env = ENV.match(line) if tex else None
+            targets = include(line) if tex else []
+            if heading:
+                role, value = heading.groups()
+                kind = {"title": "title", "author": "byline", "date": "byline", "#": "title", "section": "heading", "chapter": "heading",
+                        "##": "heading", "caption": "caption"}.get(role, "subheading")
+            elif tex and re.match(r"^\\(?:author|address|affiliation|ead|cortext)(?:\[.*?\])?\{.*\}$", line):
+                role, kind = "author", "byline"
+                value = re.sub(r"^\\[A-Za-z]+(?:\[.*?\])?\{(.*)\}$", r"\1", line)
+                value = re.sub(r"\\(?:corref|fnref)\{[^{}]*\}", "", value)
+            elif tex and line == r"\begin{abstract}":
+                abstract = True
+                role = "code"
+            elif tex and line == r"\end{abstract}":
+                abstract = False
+                role = "code"
+            elif tex and i-1 < begin:
+                role = "preamble"
+            elif env:
+                role = env[1]
+                while "\\end{" + role + "}" not in lines[i-1] and i < len(lines):
+                    i += 1
+                value = "\n".join(lines[start:i])
+                kind = "equation"
+            elif tex and (targets or line.startswith(("%", "\\", "{\\", "}"))):
+                role = "code"
+            else:
+                while i < len(lines):
+                    nxt = lines[i].strip()
+                    if not nxt or nxt.startswith(("%", "\\", "}", "#")) or (tex and include(nxt)):
+                        break
+                    i += 1
+                value = " ".join(t.strip() for t in lines[start:i])
+            if abstract and role == "text":
+                kind = "abstract"
+            zh = ""
+            while i < len(lines) and CHINESE.match(lines[i]):
+                zh += ("\n" if zh else "") + CHINESE.match(lines[i])[1]
+                i += 1
+            raw = "\n".join(lines[start:i])
+            units.append(Unit(name, start+1, raw, value, zh, kind, role))
+            for target in targets:
+                visit(filename(target))
+    visit(entry)
+    return units
+
+
+def align(old, new):
+    def similarity(a, b):
+        if (a.file, a.role) != (b.file, b.role):
+            return 0
+        if a.en == b.en or (a.zh and a.zh == b.zh):
+            return 1
+        # 不以同一段号或相同标点作为改写证据。
+        def words(unit):
+            return [t for t in render.TOKEN.findall(unit.en.lower()) if t.isalnum()]
+        left, right = words(a), words(b)
+        if not left or not right:
+            return SequenceMatcher(None, a.en, b.en).ratio()
+        return SequenceMatcher(None, left, right).ratio()
+
+    def pair(a, b):
+        # 固定相同段落之间的边界。在局部范围找最接近的后继，跳过插入段。
+        i = j = 0
+        while i < len(a) and j < len(b):
+            score = similarity(a[i], b[j])
+            if score < 1:
+                candidates = [(score, 0, 0)]
+                for k in range(1, 5):
+                    if i+k < len(a):
+                        candidates.append((similarity(a[i+k], b[j]), k, 0))
+                    if j+k < len(b):
+                        candidates.append((similarity(a[i], b[j+k]), 0, k))
+                score, skip_a, skip_b = max(candidates, key=lambda c: c[0])
+                if score >= 0.25:
+                    yield from ((u, None) for u in a[i:i+skip_a])
+                    yield from ((None, u) for u in b[j:j+skip_b])
+                    i += skip_a
+                    j += skip_b
+            if score < 0.25:
+                yield a[i], None
+                yield None, b[j]
+            else:
+                yield a[i], b[j]
+            i += 1
+            j += 1
+        yield from ((u, None) for u in a[i:])
+        yield from ((None, u) for u in b[j:])
+
+    seq = SequenceMatcher(None, [(u.file, u.raw) for u in old],
+                          [(u.file, u.raw) for u in new], autojunk=False)
+    for op, i, j, k, m in seq.get_opcodes():
+        if op == "equal":
+            yield from zip(old[i:j], new[k:m])
+        else:
+            yield from pair(old[i:j], new[k:m])
+
+
+def rows(base, now, entry, epoch):
+    data, anchors, meta = [], [], []
+    last = ""
+    for old, new in align(parse(base, entry), parse(now, entry)):
+        unit = new or old
+        if old and new and old.raw == new.raw and unit.role == "preamble":
+            continue
+        if old and new and old.raw == new.raw and unit.role == "code" and not unit.zh:
+            # 无变化的排版指令和普通注释在源文件中保留。
+            if unit.en.startswith(("\\hypersetup", "\\modulolinenumbers", "\\captionsetup", "\\date{}", "%", "\\usepackage", "\\documentclass", "\\newcommand",
+                                   "\\label", "\\begin", "\\end", "\\input", "\\include{",
+                                   "\\setcounter", "\\renewcommand", "\\maketitle", "\\centering")):
+                continue
+        en = [u.en if u else "" for u in (old, new)]
+        zh = [u.zh if u else "" for u in (old, new)]
+        if old and new and old.raw != new.raw and old.en == new.en and old.zh == new.zh:
+            en = [old.raw, new.raw]
+        if old:
+            last = f"{old.file}:{old.line}"
+        locator = f"{unit.file} · L{unit.line}" + ("" if new else "（原稿）")
+        anchor = [epoch, old.file, old.line, old.raw] if old else [epoch, unit.file, last, unit.raw]
+        # 纯新增重复文本不能相互代批。
+        key = digest(json.dumps(anchor, ensure_ascii=False))
+        data.append(dict(label=locator, kind=unit.kind, en=en, zh=zh))
+        anchors.append(key)
+        meta.append(dict(file=unit.file, line=unit.line, role=unit.role))
+    from collections import Counter
+    counts = Counter(anchors)
+    for i, key in enumerate(anchors):
+        if counts[key] > 1:
+            anchors[i] = digest(f"{key}:{meta[i]['line']}:{now[meta[i]['file']]}")
+    return data, anchors, meta
+
+
+def generate(main, before, after, project, epoch, description, args):
+    entries, anchors, meta = rows(before, after, main.name, epoch)
+    title = next((r["en"][1] for r in entries if r["kind"] == "title" and r["en"][1]), main.name)
+    translated = any(any(row["zh"]) for row in entries)
+    data = dict(version=1, title=title, before=description, after="当前工作区",
+                translation="手稿中的中文注释，缺译留空" if translated else "手稿无中文注释",
+                rows=entries)
+    info = dict(project=project, git=True, single=not translated, meta=meta,
+                patch=patch(before, after), sources=after, epoch=epoch,
+                stamp=datetime.now().astimezone().isoformat(timespec="seconds"))
+    if args.state:
+        state = json.loads(args.state.read_text(encoding="utf-8"))
+        if state.get("project") != project:
+            raise ValueError("审阅记录属于另一份手稿")
+        info["state"] = state
+    extra = ""
+    if args.compile:
+        from facsimile import compile_pages
+        extra = compile_pages(main, after, args.compile)
+        info["facsimile"] = True
+    return render.document(data, args.view, anchors, info, extra)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("start", "build"))
+    parser.add_argument("manuscript", type=Path)
+    parser.add_argument("--session", type=Path, help="私有目录，缺省按手稿路径在本机用户目录中保存")
+    parser.add_argument("--next", action="store_true", help="明确开启新轮次，使用新的起点")
+    parser.add_argument("--base", choices=("HEAD", "index"), help="仅在明确指定其他基准时使用")
+    parser.add_argument("--out", type=Path, help="固定 HTML 路径，默认在私有目录中")
+    parser.add_argument("--state", type=Path, help="浏览器导出的审阅记录")
+    parser.add_argument("--view", choices=("inline", "block"), default="inline")
+    parser.add_argument("--compile", choices=("pdflatex", "xelatex", "lualatex"),
+                        help="仅可信源稿。另用原模板在临时目录编译当前全文")
+    args = parser.parse_args()
+    try:
+        source = args.manuscript.resolve(strict=True)
+        if source.suffix.lower() not in (".tex", ".md", ".txt"):
+            raise ValueError("需要 .tex、.md 或 .txt 手稿")
+        root = git(source.parent, "rev-parse", "--show-toplevel").strip()
+        project = digest(str(source))
+        session = args.session or Path.home()/".local"/"state"/"bilingual-paper-diff"/project
+        file = session / "round.json"
+        now = collect(source)
+        if args.action == "start":
+            if args.base or args.out or args.compile or args.state:
+                raise ValueError("生成选项只用于 build")
+            if file.exists():
+                if not args.next:
+                    raise ValueError("当前轮次已有起点。分批出稿使用 build，明确开始下一轮才使用 start --next")
+                if json.loads(file.read_text())["project"] != project:
+                    raise ValueError("目录属于另一稿件")
+            status = git(Path(root), "rev-parse", "--verify", "--quiet", "HEAD", codes=(0, 1)).strip()
+            save(file, json.dumps(dict(project=project, epoch=secrets.token_hex(12),
+                                       head=status, start=datetime.now().isoformat(timespec="seconds"),
+                                       sources=now), ensure_ascii=False))
+            print("已记录本轮修改前的工作区", len(now), "个源文件")
+            return
+        if args.next:
+            raise ValueError("--next 只能和 start 一起使用")
+        if args.base:
+            before = collect(source, args.base)
+            epoch = digest(args.base + json.dumps(before, sort_keys=True))
+            description = "暂存区" if args.base == "index" else "HEAD"
+        else:
+            if not file.exists():
+                raise ValueError("缺少本轮起点，请在动笔前运行 start。不可把现稿倒推为旧稿。")
+            saved = json.loads(file.read_text(encoding="utf-8"))
+            if saved["project"] != project:
+                raise ValueError("当前轮次属于另一稿件")
+            before, epoch, description = saved["sources"], saved["epoch"], "本轮修改前"
+        if args.compile and source.suffix.lower() != ".tex":
+            raise ValueError("原排版仅支持 LaTeX 手稿")
+        target = args.out or session / "review.html"
+        marker = 'name="paper-review" content="' + project + '"'
+        if target.suffix.lower() != ".html" or target.is_symlink() or (
+            target.exists() and marker not in target.read_text(encoding="utf-8")[:1024]
+        ):
+            raise ValueError("只能更新本稿生成的 HTML，请指定其他输出位置")
+        page = generate(source, before, now, project, epoch, description, args)
+        if now != collect(source) or (args.base and before != collect(source, args.base)):
+            raise ValueError("出稿期间手稿或基线发生变化，请重新生成")
+        save(target, page.replace("<head>", "<head>\n<meta " + marker + ">", 1))
+        print(target.resolve())
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

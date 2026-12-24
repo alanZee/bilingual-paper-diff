@@ -21,7 +21,7 @@ TOKEN = re.compile(
 esc = html.escape
 
 
-def diff(old, new, whole=False):
+def diff(old, new, whole=False, anchor=None):
     """保留原文与修订文的所有字符。隐藏 ins 或 del 分别恢复两种版本。"""
     if old == new:
         return esc(old)
@@ -33,10 +33,15 @@ def diff(old, new, whole=False):
         if tag == "equal":
             result.append(left)
         else:
+            attrs = ""
+            if anchor:
+                # 同一原文位置的一对增删共用一个批准键，其他位置的相同措辞独立。
+                key = json.dumps([anchor, i, j, left, right], ensure_ascii=False)
+                attrs = ' data-edit="' + hashlib.sha256(key.encode()).hexdigest()[:32] + '"'
             if left:
-                result.append(f"<del>{left}</del>")
+                result.append(f"<del{attrs}>{left}</del>")
             if right:
-                result.append(f"<ins>{right}</ins>")
+                result.append(f"<ins{attrs}>{right}</ins>")
     return "".join(result)
 
 
@@ -55,16 +60,16 @@ def fields(obj, allowed):
         raise ValueError("未知字段 " + ", ".join(sorted(extra)))
 
 
-def passage(old, new, whole=False):
+def passage(old, new, whole=False, anchor=None):
     """一份差分供两种标记共用。原稿和清稿沿用行内版本的原始文本。"""
     if old == new:
         return esc(old)
-    changes = diff(old, new, whole)
+    changes = diff(old, new, whole, anchor)
     if not old or not new:
         return changes
     # 文字在 diff 中已经转义，只有函数产生的 ins/del 是实际标签。
-    before = re.sub(r"<ins>.*?</ins>", "", changes, flags=re.S)
-    after = re.sub(r"<del>.*?</del>", "", changes, flags=re.S)
+    before = re.sub(r"<ins\b[^>]*>.*?</ins>", "", changes, flags=re.S)
+    after = re.sub(r"<del\b[^>]*>.*?</del>", "", changes, flags=re.S)
     return (f'<span class="inline">{changes}</span>'
             f'<span class="split"><span class="before">{before}</span>'
             f'<span class="after">{after}</span></span>')
@@ -74,7 +79,7 @@ TAGS = {"title": "h1", "heading": "h2", "subheading": "h3", "text": "p",
         "abstract": "p", "caption": "p", "equation": "div", "byline": "p"}
 
 
-def row_markup(row, seen):
+def row_markup(row, seen, source=None):
     fields(row, "label en zh kind whole note")
     label = required(row, "label")
     if label in seen:
@@ -93,14 +98,19 @@ def row_markup(row, seen):
         ):
             raise ValueError(f"{key} 需要 [旧文, 新文]，仅整段增删时一端可为 \"\"")
     en, zh = row["en"], row["zh"]
-    if not any(en) or list(map(bool, en)) != list(map(bool, zh)):
+    if source is None and (not any(en) or list(map(bool, en)) != list(map(bool, zh))):
         raise ValueError("英汉缺文或增删方向不一致")
     note = required(row, "note") if "note" in row else ""
     result = {}
     for lang, (old, new) in (("en", en), ("zh", zh)):
         state = "added" if not old else "removed" if not new else (
             "same" if old == new and not note else "changed")
-        text = passage(old, new, whole=whole)
+        anchor = source if source is not None else [label, old]
+        text = passage(old, new, whole=whole, anchor=[anchor, lang])
+        if not old and not new:
+            state = 'same empty'
+        elif not text.strip():
+            state = "same"
         hint = f"<small>{note}</small>" if note and lang == "zh" else ""
         tag = TAGS[kind]
         result[lang] = (f'<{tag} class="unit {kind} {state}" data-key="{len(seen)}" '
@@ -128,15 +138,27 @@ def buttons(group, options, selected):
     )
 
 
-def shell(data, body, view, modes, native=False):
+def shell(data, body, view, modes, native=False, info=None, extra=""):
     title, before, after, translation = metadata(data, "pages" if native else "rows")
     names = {"old": "原稿", "inline": "行内修订", "block": "分块对照", "new": "修订后"}
     views = buttons("view", [(k, name) for k, name in names.items() if k in modes], view)
     languages = buttons("lang", [("both", "双语"), ("english", "EN"), ("chinese", "中文")], "both")
     style = Path(__file__).with_name("review.css").read_text(encoding="utf-8")
     script = Path(__file__).with_name("review.js").read_text(encoding="utf-8")
+    info = dict(info or {})
+    info.setdefault("project", hashlib.sha256(title.encode()).hexdigest()[:24])
+    settings = json.dumps(info, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+    style += "\n" + Path(__file__).with_name("desk.css").read_text(encoding="utf-8")
+    script = Path(__file__).with_name("desk.js").read_text(encoding="utf-8") + "\n" + script
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     layout = "原版页面" if native else "正文重排"
+    if info.get("git"):
+        layout = "手稿源文"
+    if info.get("facsimile"):
+        views += buttons("view", [("pages", "原排版")], view)
+    if info.get('single'):
+        languages = '<input type="radio" name="lang" id="english" checked>'
+
     nav = "页" if native else "处改动"
     return f"""<!doctype html>
 <html lang="zh-Hans">
@@ -155,17 +177,28 @@ def shell(data, body, view, modes, native=False):
   <div class="group" role="group" aria-label="语言">{languages}</div>
   <div class="jump"><button id="prev" aria-label="上一{nav}" title="上一{nav}">↑</button>
   <button id="next" aria-label="下一{nav}" title="下一{nav}">↓</button></div>
+  <button id="printProof">导出 PDF</button>
 </nav>
+<div id="desk">
+  <div class="group filter" role="group" aria-label="展示范围">
+    <button id="all" aria-pressed="true">全文</button><button id="only" aria-pressed="false">仅看修订处</button>
+  </div>
+  <button id="edits">待审</button><button id="notes">批注</button>
+  <button id="createNote">添加批注</button>
+  <span id="status" role="status"></span>
+  <button id="history">审阅记录</button>
+</div>
 </header>
-<main>{body}</main>
+<aside id="panel" aria-label="审阅详情" hidden></aside>
+<main>{body}{extra}<p id="none" hidden>没有待审修改。</p></main>
 <footer>{layout}　·　中文来源　{translation}</footer>
-<script>{script}</script>
+<script type="application/json" id="settings">{settings}</script>\n<script>{script}</script>
 </body>
 </html>
 """
 
 
-def document(data, view="inline"):
+def document(data, view="inline", anchors=None, info=None, extra=""):
     title = metadata(data, "rows")[0]
     rows = data.get("rows")
     if not isinstance(rows, list) or not rows:
@@ -173,10 +206,10 @@ def document(data, view="inline"):
     markup, seen = [], set()
     for i, row in enumerate(rows, 1):
         try:
-            markup.append(row_markup(row, seen))
+            markup.append(row_markup(row, seen, None if anchors is None else anchors[i-1]))
         except ValueError as e:
             raise ValueError(f"第 {i} 项 · {e}") from e
-    if not any(row.get("kind") == "title" for row in rows):
+    if anchors is None and not any(row.get("kind") == "title" for row in rows):
         # 兼容旧输入，标题可写成“英文 · 中文”。
         parts = title.split(" · ", 1)
         markup.insert(0, {lang: f'<h1 class="unit title same">{text}</h1>'
@@ -186,7 +219,7 @@ def document(data, view="inline"):
         content = "".join(item[lang] for item in markup)
         papers.append(f'<article lang="{lang}" class="paper {lang}">{content}</article>')
     return shell(data, f'<div class="spread" style="--units:{len(markup)}">' + "".join(papers) + '</div>',
-                 view, ("old", "inline", "block", "new"))
+                 view, ("old", "inline", "block", "new"), info=info, extra=extra)
 
 
 def browser(explicit):

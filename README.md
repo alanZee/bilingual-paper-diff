@@ -1,67 +1,81 @@
 # 学术-修订审阅稿 · Bilingual Paper Diff
 
-**Read revisions in the manuscript itself. Switch between inline edits and stacked passages in one offline HTML file. Export a bilingual PDF on request.**
+**Review a full manuscript in one offline HTML file.** Compare the current Git working tree with the start of a revision round. Select text to comment, approve individual edits and export the current view to PDF.
 
-在原稿版式里审读修改。英文在左，中文在右，保留标题、未改段落、公式和图表。默认打开**行内修订**，可随时切换到**分块对照**，也可以单独阅读英文或中文。
+[下载交互式 HTML 示例](https://github.com/alanZee/bilingual-paper-diff/raw/refs/heads/main/examples/review.html) · [查看打印效果](examples/review.pdf) · [技能说明](SKILL.md) · [English](#english-quick-start)
 
-[下载离线 HTML](https://github.com/alanZee/bilingual-paper-diff/raw/refs/heads/main/examples/review.html) · [查看可选 PDF](examples/review.pdf) · [示例 LaTeX](examples/paper.tex) · [技能说明](SKILL.md)
+默认显示**全文和本轮行内修订**。点击“仅看修订处”保留待审段落和所属标题。下图的论文、译文和数据均为虚构。
 
-![以虚构的雨后叶温论文为例，左右两页显示在原模板中标出的英汉修订。](examples/preview.png)
+![在完整双语论文中审阅红色删除线和绿色新增文字](examples/preview.png)
 
-- **行内修订**　在原句中标出增删。删除用浅红底和红色删除线，新增用浅绿底和绿色下划线。
-- **分块对照**　旧段在上（− 浅红底），新段在下（+ 浅绿底）。只加深变动词的底色。同一段内多处修改只配对一次。独立增删单列，未改段落保留一份。
-- **原稿 / 修订后**　有对应版本时，可隐藏标记，直接通读。示例的文字与数据均为虚构。
+## 审阅一份稿件
 
-## 在 Codex 中使用
+- **切换视图**　行内保留整句，删除用浅红底和红色删除线，新增用浅绿底和绿色下划线。分块视图将改前、改后的自然段上下排列，变动词加深底色。也可单看原稿、修订后或一种语言。
+- **批注**　选中文字，点“添加批注”。在“批注”中定位、修改或删除。原文变化或多处匹配时请据引文复核。扫描图片没有可选文字。
+- **批准**　点击标色处，选“批准此处”。同段其他改动仍待审。在“待审 → 查看已批准”可撤销。中英文改动分别批准。批准只影响审阅标记，不回写论文，也不执行 Git 操作。
+- **导出 PDF**　点击页顶按钮，在浏览器打印窗口选择“存储为 PDF”。打印沿用当前范围、语言和标记，省去工具栏和批注面板。需要分享批注时单独导出审阅记录。内置预览器若不支持打印，请在桌面浏览器中打开 HTML。
+- **保存记录**　批注和批准保存在当前浏览器。每批更新同一路径下的 HTML，刷新后继续。若浏览器限制本地文件存储，或要更换路径、浏览器和设备，请先在“审阅记录”中导出 JSON，随后导入新页面或交给生成者。记录仅与对应稿件合并。离线文件不会自动将批注发给作者或代理。
 
-将仓库克隆到个人技能目录。其他兼容 [Agent Skills](https://agentskills.io/specification) 的工具可将整个文件夹放入各自的技能目录。
+## 安装与使用
+
+将整个仓库安装到 Codex 的技能目录，其他兼容 [Agent Skills](https://agentskills.io/specification) 的工具可使用各自的技能目录。
 
 ```bash
 git clone https://github.com/alanZee/bilingual-paper-diff.git ~/.codex/skills/bilingual-paper-diff
 ```
 
-在新会话中提供两个明确的文稿版本。可以这样说
+在改稿前告诉代理
 
-> 用 $bilingual-paper-diff 比较 draft-1.tex 和 draft-2.tex 的 Results 部分。沿用原模板和段后的中文注释，保留整节上下文。默认打开分块对照，另给我一份分块 PDF。
+> 用 $bilingual-paper-diff 记录本轮起点。改完后从当前手稿生成一份完整的双语 HTML 审阅稿，每批沿用这个起点。
 
-代理负责比对版本、核对译文、在工作副本上标记改动并检查输出。脚本负责页面封装或文字差分与排版。默认仅交付离线 HTML。
+### 手动运行
 
-## 在本机试用
-
-使用 Python 3.9 或更新版本。在仓库根目录任选一种方式运行。
-
-### 原稿排版
-
-在原模板中先排好两种修订。XeLaTeX 稿件可直接使用[配套修订标记](scripts/review-marks.tex)，按[页面清单规范](references/original-layout.md)生成 HTML。原版页面在网页中以高清图片显示，保留原模板的公式、图表和版面。需要选择或搜索原有文字时，可同时输出直接拼合源页的 PDF。标注会占用篇幅，两种模式的换行和分页可能不同。
-
-下面的命令用 XeLaTeX 编译仓库内的虚构论文并生成示例。需要 TeX Gyre Termes、Fandol、xeCJK 和 tcolorbox 等字体与宏包。使用现成的已标注 PDF 时，直接运行 `scripts/render.py pages.json` 并指定 `--out`，无需 TeX。
+在技能目录运行。需要 Git 和 Python 3.9+，手稿位于 Git 工作树，编码为 UTF-8。
 
 ```bash
-python3 -m pip install "pypdfium2>=5" Pillow "pypdf>=5"
-python3 examples/typeset.py --out output/paper --format both
+# 动笔前运行一次
+python3 scripts/manuscript.py start /project/main.tex
+
+# 每批改完后运行，输出 review.html 的位置
+python3 scripts/manuscript.py build /project/main.tex
+
+# 只有明确开启新一轮时，才在动笔前替换上轮起点
+python3 scripts/manuscript.py start /project/main.tex --next
 ```
 
-### 纯文本重排
+起点包括当时已暂存、未暂存和已被引用的新文件内容。生成时重新读取磁盘上的全文，使用 Git 比较前后两套源文件，并将差异按段落、字词标记。中途暂存或提交不会自行重置起点。**没有事前记录就无法还原当时未提交的内容。** 只有明确需要与提交或暂存区比较时，才用 `build … --base HEAD` 或 `build … --base index`。
 
-只有文字时，使用[按段落对齐的完整双语文本](references/alignment.md)。此模式按章节连续排版，网页文字可选中和搜索。生成 HTML 仅需 Python 标准库。导出 PDF 另需本机 Chrome、Chromium 或 Edge 以及中文字体。
-
-```bash
-python3 scripts/render.py examples/review.json --out output/text
-```
-
-两种方式都用 `--out` 指定不带扩展名的新路径前缀，已有输出不会被覆盖。
+同轮批准按原位置和改动内容识别。批准后保留新文，后续批次同一改动不再标色。改词再次变化、段落拆并或无法可靠匹配时可能重新待审。新一轮只比较新起点以后的修改，包括尚未审完的旧段落在内，之前已有的文字都作为底稿。
 
 | 选项 | 作用 |
 |---|---|
-| `--format html`（默认） | 单个离线网页，可切换行内与分块 |
-| `--format pdf` | 只生成选定视图的 PDF |
-| `--format both` | 同名 HTML 和 PDF |
-| `--view inline`（默认）或 `--view block` | 网页初始视图和导出 PDF 的固定视图 |
+| `--session DIR` | 每次指向同一私有目录。默认按手稿入口路径区分，位于 `~/.local/state/bilingual-paper-diff/` |
+| `--out FILE.html` | 指定固定输出路径。默认更新本稿目录内的 `review.html` |
+| `--view block` | 默认打开分块对照，仍可切换到行内修订 |
+| `--state review-state.json` | 带入该手稿从浏览器导出的批注和批准 |
+| `--compile pdflatex` | 加入按原模板编译的当前手稿页。也支持 `xelatex`、`lualatex` |
 
-**隐私**　渲染器在本机运行。代理读取和翻译原稿时适用所在平台的数据政策。审阅稿包含已删除文字，切换到修订后视图仍保留旧稿。请勿把审阅文件当作匿名投稿清稿，也不要将真实材料提交到此仓库。
+### 正文、翻译与原排版
+
+支持 `.tex`、基本 Markdown 和纯文本。LaTeX 按引用顺序展开主稿目录内的静态 `\input{...}` 和 `\include{...}`。段后紧邻的 `% 中文：译文` 显示在右侧，缺译留空，全文无译文时单栏显示。生成器不调用翻译服务。仅比较读入的文本，外置图片、文献库、样式文件的独立变化不产生文字修订。动态宏、条件编译和重复引入同一文件不属于自动展开范围。
+
+行内和分块视图按原文顺序重排。公式、表格和部分命令以源码呈现，可在“审阅记录”查看完整源文件和原始 Git 差异。核对图表、引用与分页时，可为可信 LaTeX 稿件启用“原排版”。它在临时目录重新编译当前全文，并提供可选文字层，展示无标色的当前稿。需要 latexmk、匹配的 TeX 引擎和手稿所用宏包。
+
+```bash
+python3 -m pip install "pypdfium2>=5" Pillow
+python3 scripts/manuscript.py build /project/main.tex --compile pdflatex
+# 也可在临时 Git 仓库生成上方的虚构示例
+python3 examples/demo.py --out output/demo.html
+```
+
+已有材料可沿用[已标记双语 PDF 页面](references/original-layout.md)或[已对齐段落清单](references/alignment.md)。静态页面缺少源码级批准和筛选信息。
+
+**隐私**　HTML 内含手稿源文、注释和已删除的内容。切换视图不清除这些信息。审阅稿、起点和记录均应私存。仅编译可信模板，关闭 shell escape 无法隔离全部 TeX 行为。
 
 ## English quick start
 
-Install the repository as an Agent Skill and give `$bilingual-paper-diff` two named drafts. The agent aligns both languages and prepares marked copies in the original template. For a local demo, run `python3 examples/typeset.py --out output/paper` with XeLaTeX, pypdfium2 and Pillow. The HTML embeds rendered pages. Add `--format both` with pypdf for a PDF that retains source text and vector graphics. For plain text, run `python3 scripts/render.py examples/review.json --out output/text`. The default view is inline. Use `--view block` for stacked versions of changed paragraphs. Both formats retain deleted content.
+Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex` and refresh the same HTML file. Use `start /project/main.tex --next` only when a new round begins. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to build the current typeset pages with latexmk, pypdfium2 and Pillow.
+
+Read the full paper or filter to pending passages. Switch between inline and stacked edits. Select text to comment, click a change to approve it, and use **导出 PDF** to print the current view to PDF. Approvals and notes live in the browser. Export the review record before switching browsers or locations. Both the HTML and the local round data contain private manuscript text.
 
 [MIT License](LICENSE)

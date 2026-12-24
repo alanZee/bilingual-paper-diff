@@ -15,7 +15,7 @@
     const seen = new Set();
     return items().filter(el => {
       const key = el.dataset.key;
-      if (seen.has(key) || el.classList.contains('same')) return false;
+      if (seen.has(key) || el.matches('.same,.resolved')) return false;
       seen.add(key);
       return true;
     }).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
@@ -24,6 +24,7 @@
     last = null;
     jump.hidden = targets().length < (document.body.classList.contains('native') ? 2 : 1);
   }
+  document.addEventListener('reviewupdate', update);
   document.querySelector('header').addEventListener('pointerdown', remember);
   document.querySelector('header').addEventListener('keydown', remember);
   document.addEventListener('change', () => {
@@ -58,7 +59,7 @@
   const papers = Array.from(spread.children);
   let pairs = [];
   window.addEventListener('beforeprint', () => {
-    if (!document.querySelector('#both').checked || pairs.length) return;
+    if (!document.querySelector('#both')?.checked || pairs.length || document.body.classList.contains('original-pages')) return;
     const texts = papers.map(p => Array.from(p.children));
     pairs = texts[0].map((_, i) => {
       const pair = document.createElement('div');

@@ -1,4 +1,4 @@
 interface:
   display_name: "学术-修订审阅稿"
-  short_description: "在论文原排版中切换行内修订与分块对照，默认离线 HTML，按需导出 PDF"
-  default_prompt: "用 $bilingual-paper-diff 在原稿版式中标出修改，保留上下文和英汉对照，生成可切换行内与分块的离线 HTML。"
+  short_description: "按本轮 Git 手稿生成全文网页，支持选区批注、逐项批准与 PDF 导出"
+  default_prompt: "用 $bilingual-paper-diff 在修改前记录本轮起点，从当前手稿自动生成可批注和逐项批准的全文 HTML。"

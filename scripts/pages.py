@@ -1,5 +1,6 @@
 """把原模板排好的各个版本装入离线阅读器，按需拼接双语 PDF。"""
 import base64
+import html
 from io import BytesIO
 from pathlib import Path
 
@@ -35,6 +36,59 @@ def page_pairs(pairs, left, right):
     return pairs
 
 
+def text_layer(page, lang, n):
+    """以源 PDF 文本和字框生成可选择的文字层。旋转、扫描页不猜测。"""
+    if page.get_rotation():
+        return ""
+    text = page.get_textpage()
+    w, h = page.get_size()
+    lines, run = [], []
+
+    def flush():
+        if not run:
+            return
+        x, y = min(r[0] for r in run), min(r[1] for r in run)
+        right, top = max(r[2] for r in run), max(r[3] for r in run)
+        value = "".join(r[4] for r in run)
+        if value.strip() and right > x and top > y:
+            lines.append(f'<span style="left:{100*x/w:.4f}%;top:{100*(h-top)/h:.4f}%;'
+                         f'width:{100*(right-x)/w:.4f}%;height:{100*(top-y)/h:.4f}%">'
+                         f'{html.escape(value)}</span>')
+        run.clear()
+
+    chars = text.get_text_range()
+    count = text.count_chars()
+    for i in range(count):
+        c = chars[i] if len(chars) == count else text.get_text_range(i, 1)
+        if c in ("\n", "\r"):
+            flush()
+            continue
+        if c.isspace() and run:
+            run.append((*run[-1][:4], c))
+            continue
+        a, b, x, y = text.get_charbox(i)
+        if run and (a < run[-1][0]-2 or a-run[-1][2]>10 or len(run)>48):
+            flush()
+        if c.strip():
+            run.append((a,b,x,y,c))
+    flush()
+    text.close()
+    return (f'<div class="page-text {lang}" title="第 {n} 页">' + "".join(lines) + '</div>') if lines else ""
+
+
+def image_page(page, lang, name, n, scale=2.5):
+    bitmap = page.render(scale=min(scale, 3000 / max(page.get_size())))
+    buf = BytesIO()
+    bitmap.to_pil().save(buf, format="PNG")
+    encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+    layer = text_layer(page, lang, n)
+    img = (f'<div class="page-wrap {lang}"><img class="facsimile {lang}" alt="{name}第 {n} 页" '
+           f'width="{bitmap.width}" height="{bitmap.height}" loading="lazy" draggable="false" '
+           f'src="data:image/png;base64,{encoded}">{layer}</div>')
+    bitmap.close()
+    return img
+
+
 def html_pages(mode, files, pairs):
     try:
         import pypdfium2 as pdfium
@@ -52,16 +106,7 @@ def html_pages(mode, files, pairs):
                     parts.append(f'<div class="{lang} blank"></div>')
                     continue
                 page = doc[n - 1]
-                # Limit very large pages, and reserve the page height before decoding.
-                scale = min(2.5, 3000 / max(page.get_size()))
-                bitmap = page.render(scale=scale)
-                buf = BytesIO()
-                bitmap.to_pil().save(buf, format="PNG")
-                encoded = base64.b64encode(buf.getvalue()).decode("ascii")
-                parts.append(f'<img class="facsimile {lang}" alt="{name}第 {n} 页" '
-                             f'width="{bitmap.width}" height="{bitmap.height}" loading="lazy" '
-                             f'src="data:image/png;base64,{encoded}">')
-                bitmap.close()
+                parts.append(image_page(page, lang, name, n))
                 page.close()
             parts.append('</div>')
     return "".join(parts) + "</section>"
