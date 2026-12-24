@@ -8,6 +8,8 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "manuscript.py"
+sys.path.insert(0,str(SCRIPT.parent))
+import manuscript
 
 
 class Session(unittest.TestCase):
@@ -121,6 +123,59 @@ Untranslated text.
         self.assertIn("Untracked section.", page)
         self.assertIn("Before this round.", page)
         self.assertIn("part.tex", page)
+
+
+class TranslationNotes(unittest.TestCase):
+    def test_formatting_comment_before_translation_in_both_versions(self):
+        tex=r"""\begin{equation}
+x=0
+\end{equation}
+The next identity follows.
+% \emph{identity}
+% 中文：由此可得下式。
+\begin{equation}
+y=1
+\end{equation}
+"""
+        files={"main.tex":tex}
+        rows,_,meta=manuscript.rows(files,files,"main.tex","test",({},{}),[])
+        self.assertEqual([r['line'] for r in meta],[1,4,7])
+        self.assertEqual(rows[1]["zh"],["由此可得下式。"]*2)
+        self.assertEqual(rows[1]["en"],["The next identity follows."]*2)
+
+    def test_note_does_not_split_a_paragraph_or_shift_its_translation(self):
+        tex=r"""\begin{abstract}
+First sentence.
+% TODO check notation
+Second sentence.
+% 中文：第一句。第二句。
+\end{abstract}
+\section{Next}
+% NOTE revise heading
+% 中文：下节
+"""
+        units=manuscript.parse({"main.tex":tex},"main.tex")
+        self.assertEqual([(u.en,u.zh) for u in units],[
+            ("First sentence. Second sentence.","第一句。第二句。"),("Next","下节")])
+        self.assertIn("TODO",units[0].raw)
+
+    def test_never_attach_inactive_paragraph_or_cross_break(self):
+        tex=r"""Printed.
+% A different draft.
+% 中文：不显示。
+Text.
+% 中文：正文。
+% Another draft.
+% 中文：不显示。
+Last sentence.
+% NOTE pending
+
+% 中文：不显示。
+"""
+        units=manuscript.parse({"main.tex":tex},"main.tex")
+        self.assertEqual([(u.en,u.zh) for u in units],[
+            ("Printed.",""),("Text.","正文。"),("Last sentence.","")])
+
 
 if __name__ == "__main__":
     unittest.main()

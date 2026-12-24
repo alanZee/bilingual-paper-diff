@@ -33,6 +33,9 @@ def git(root, *args, codes=(0,)):
 
 INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
 CHINESE = re.compile(r"^\s*%\s*中文\s*[:：]\s?(.*)$")
+# 跳过明确的编辑提示和独立格式标记，不跨过被注释掉的正文。
+EDITOR_NOTE = re.compile(
+    r"^\s*%+\s*(?:(?:TODO|FIXME|NOTE)\b.*|\\(?:emph|textbf|textit|textsc|texttt)\{.*\}\s*)?$")
 TITLE = re.compile(r"^\\(title|author|date|section|subsection|subsubsection|chapter|caption)\*?\{(.+)\}$")
 ENV = re.compile(r"^\\begin\{(align(?:at)?\*?|displaymath|gather\*?|equation\*?|multline\*?|tabular\*?|tabularx|array|verbatim|algorithmic)\}")
 
@@ -117,6 +120,12 @@ def parse(files, entry):
         tex = name.lower().endswith(".tex")
         lines = files[name].splitlines()
         begin = next((i for i,line in enumerate(lines) if line.strip().startswith("\\begin{document}")), -1)
+
+        def after_notes(pos):
+            while tex and pos < len(lines) and EDITOR_NOTE.match(lines[pos]):
+                pos += 1
+            return pos
+
         abstract = False
         i = 0
         while i < len(lines):
@@ -170,16 +179,21 @@ def parse(files, entry):
                 role = "code"
             else:
                 while i < len(lines):
-                    nxt = lines[i].strip()
+                    nxt_pos = after_notes(i)
+                    if nxt_pos == len(lines):
+                        break
+                    nxt = lines[nxt_pos].strip()
                     if not nxt or nxt.startswith(("%", "\\", "}", "#")) or (tex and include(nxt)):
                         break
-                    i += 1
-                value = " ".join(t.strip() for t in lines[start:i])
-                if tex:
-                    value = " ".join(tex_content(t).strip() for t in lines[start:i])
+                    i = nxt_pos + 1
+                value = " ".join(tex_content(t).strip() if tex else t.strip()
+                                 for t in lines[start:i] if not tex or not EDITOR_NOTE.match(t))
             if abstract and role == "text":
                 kind = "abstract"
             zh = ""
+            pos = after_notes(i)
+            if pos < len(lines) and CHINESE.match(lines[pos]):
+                i = pos
             while i < len(lines) and CHINESE.match(lines[i]):
                 zh += ("\n" if zh else "") + CHINESE.match(lines[i])[1]
                 i += 1
