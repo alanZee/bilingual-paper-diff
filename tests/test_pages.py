@@ -20,7 +20,7 @@ class PageTests(unittest.TestCase):
         page = (Path(__file__).resolve().parents[1] / "examples" / "review.html").read_text(
             encoding="utf-8")
         for anchor in ['id="settings"', 'id="typeset"', 'id="printProof"', 'id="only"',
-                       'id="undoDelete"', 'id="position"', 'data-proof="old"',
+                       'id="undoDelete"', 'id="noteNotice"', 'id="position"', 'data-proof="old"',
                        'data-proof="diff"', 'data-proof="new"', 'class="graphic-preview"',
                        'class="page-text en"', 'data-edit="', 'id="createNote"', 'results.tex',
                        '本轮修改前', 'Synthetic data', '雨后叶温']:

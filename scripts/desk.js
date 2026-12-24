@@ -39,13 +39,13 @@
   function read(){
     const raw=localStorage.getItem(key); if(raw)merge(JSON.parse(raw));
   }
-  function save(){
+  function save(quiet=false){
     try{
       read();
       const text=JSON.stringify(state);
       localStorage.setItem(key,text);
       if(localStorage.getItem(key)!==text)throw Error();
-      persistent=true;say('已保存到此浏览器');
+      persistent=true;say(quiet?'':'已保存到此浏览器');
     }catch{
       persistent=false;say('本机存储不可用，请导出审阅记录');
     }
@@ -114,7 +114,9 @@
     one('#all').setAttribute('aria-pressed',String(!filtered));
     one('#only').setAttribute('aria-pressed',String(filtered));
     one('#edits').textContent='待审 '+open.length;
-    one('#notes').textContent='批注 '+notes().length;
+    const total=notes().length;
+    one('#notes').textContent='批注 '+total;
+    if(noteNotice.classList.contains('shown'))noteNotice.textContent=noteMessage(total);
     one('#only').disabled=native;
     one('#edits').disabled=native;
     const page=view()==='pages';
@@ -127,7 +129,18 @@
     if(noneSelected())one('#createNote').classList.remove('ready');
     document.dispatchEvent(new Event('reviewupdate'));
   }
+  const noteNotice=one('#noteNotice');
+  const noteMessage=total=>'批注已添加 1 条 / 现在共 '+total+' 条';
+  let noteTimer;
+  function addedNote(){
+    close();
+    clearTimeout(noteTimer);
+    noteNotice.textContent=noteMessage(notes().length);
+    noteNotice.classList.add('shown');
+    noteTimer=setTimeout(()=>noteNotice.classList.remove('shown'),2700);
+  }
   function show(title){
+    noteNotice.classList.remove('shown');
     panel.hidden=false;panel.replaceChildren();
     const top=el('div','');top.className='panel-head';
     el('strong',title,top);button('关闭',close,'dismiss',top);
@@ -243,7 +256,9 @@
       if(!field.value.trim()){field.focus();return}
       const uid=id||Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
       state.notes[uid]={anchor,text:field.value,at:Date.now()};
-      save();update();listNotes();
+      save(!id);update();
+      if(id)listNotes();
+      else addedNote();
     },'saveNote');
     button('取消',listNotes);field.focus();
   }

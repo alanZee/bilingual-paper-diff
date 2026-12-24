@@ -247,6 +247,7 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
   <button id="history">审阅记录</button>
 </div>
 </header>
+<div id="noteNotice" role="status" aria-atomic="true"></div>
 <div id="undoNotice" role="status" hidden>批注已删除<button id="undoDelete">撤销</button></div>
 <aside id="panel" aria-label="审阅详情" hidden></aside>
 <main>{body}{extra}<p id="none" hidden>没有待审修改。</p></main>

@@ -79,7 +79,13 @@ body.original-pages .jump {display:none}
   padding:9px 12px 9px 18px;background:#18343c;color:white;border-radius:10px;box-shadow:0 4px 20px #14273330}
 #undoDelete {font-size:14px;margin-left:20px;padding:3px 12px;color:#174d5b}
 #recent {border-top:1px solid #d1dadd;padding-top:12px}
-@media print {#undoNotice {display:none}}
+#noteNotice {position:fixed;top:calc(var(--bar,122px) + 6px);right:14px;z-index:4;pointer-events:none;
+  max-width:calc(100vw - 28px);padding:9px 15px;border-radius:8px;font-size:14px;
+  background:#18343c;color:white;box-shadow:0 4px 16px #14273326;opacity:0;visibility:hidden;
+  transition:opacity .35s ease,visibility 0s .35s}
+#noteNotice.shown {opacity:1;visibility:visible;transition:none}
+@media (prefers-reduced-motion:reduce) {#noteNotice {transition:none}}
+@media print {#undoNotice,#noteNotice {display:none}}
 
 nav .proofs,#typeset [data-proof],.original-pages .filter {display:none}
 .original-pages nav .proofs {display:flex}
