@@ -58,13 +58,12 @@ STYLE = r"""
 \newcommand{\BpdOldCell}[1]{{\setlength\fboxsep{.5pt}\colorbox{BpdMinus}{\color{BpdRed}\sout{#1}}}}
 \newcommand{\BpdNewCell}[1]{{\setlength\fboxsep{.5pt}\colorbox{BpdPlus}{\color{BpdGreen}\uline{#1}}}}
 \newcommand{\BpdOldMath}[1]{\mbox{\BpdOldCell{$#1$}}}
-\newcommand{\BpdNewMath}[1]{\mbox{\BpdNewCell{$#1$}}}
+\newcommand{\BpdNewMath}[1]{\mbox{\setlength\fboxsep{.5pt}\colorbox{BpdPlus}{\color{BpdGreen}$#1$}}}
+\newcommand{\BpdInline}[1]{{\color{BpdGreen}#1}}
 \newcommand{\BpdOldLine}[1]{\hbox{\color{BpdRed}%
   \setbox0=\hbox{$\displaystyle #1$}%
   \rlap{\raise.55ex\hbox{\rule{\wd0}{.5pt}}}\box0}}
-\newcommand{\BpdNewLine}[1]{\hbox{\color{BpdGreen}%
-  \setbox0=\hbox{$\displaystyle #1$}%
-  \rlap{\lower\dimexpr\dp0+1.6pt\relax\hbox{\rule{\wd0}{.45pt}}}\box0}}
+\newcommand{\BpdNewLine}[1]{\hbox{\color{BpdGreen}$\displaystyle #1$}}
 \newsavebox{\BpdBox}
 \newenvironment{BpdObject}[1]{\par\smallskip\noindent
   \def\BpdTint{#1}\setlength\fboxsep{4pt}%
@@ -176,8 +175,9 @@ def tagged(text, name, old, number, labels=(), other=None):
     color = "BpdRed" if old else "BpdGreen"
     tint = "BpdOld" if old else "BpdNew"
     sign = "$-$ " if old else "$+$ "
+    mark = r"\sout" if old else ("" if kind=="Equation" else r"\uline")
     banner = (r"\par\noindent{\color{"+color+r"}\normalfont\sffamily\small\bfseries "
-              +sign+(r"\sout{" if old else r"\uline{")+tag+r"}}\par"+"\n")
+              +sign+mark+"{"+tag+r"}}\par"+"\n")
     begin = r"\begin{BpdObject}{"+tint+"}\n"+banner
     end = "\n"+r"\end{BpdObject}"+"\n"
     counter = "equation" if kind=="Equation" else kind.lower()
@@ -231,6 +231,31 @@ def matches(a,b,before,after):
             yield kind,i+x,i+y,k+u,k+v
 
 
+# 仅在 latexdiff 的新增文字内分离行内公式，保留公式两侧正文的下划线。
+INLINE_TOKEN = re.compile(
+    r"(?<!\$)\$(?!\$)(?:\\.|[^$\\])+\$|\\\(.*?\\\)|"
+    r"\\.|%[^\n]*|[{}]", re.S)
+
+
+def separate_math(diff):
+    result=[]
+    start=0
+    for opening in re.finditer(r"\\DIFadd(?:FL)?\{",diff):
+        depth=1
+        for m in INLINE_TOKEN.finditer(diff,opening.end()):
+            token=m[0]
+            if token=="{":
+                depth+=1
+            elif token=="}":
+                depth-=1
+                if not depth:
+                    break
+            elif depth==1 and token.startswith(("$",r"\(")):
+                result.extend((diff[start:m.start()],r"}\BpdInline{",token,"}",opening[0]))
+                start=m.end()
+    return "".join(result)+diff[start:]
+
+
 def redline(directory, old, new, previous, current):
     # Distinct filenames matter even when an author replaces a PDF in place.
     def old_resource(m):
@@ -275,7 +300,7 @@ def redline(directory, old, new, previous, current):
                          "before.tex","after.tex"],cwd=directory,timeout=120,capture_output=True)
     if proc.returncode:
         raise ValueError("latexdiff 失败 · "+proc.stderr.decode(errors="replace")[-500:])
-    diff=proc.stdout.decode()
+    diff=separate_math(proc.stdout.decode())
     diff="\n".join(line.replace(r"\color{blue}",r"\color{BpdGreen}").replace(
         r"\color{red}",r"\color{BpdRed}").replace(r"\uwave{",r"\uline{")
         if "%DIF PREAMBLE" in line else line for line in diff.splitlines())+"\n"

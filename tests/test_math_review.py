@@ -72,3 +72,14 @@ v=2\label{v}
         result=self.mark(a,a.replace("d_1","d_2"))
         self.assertIn(r"\begin{split}a&=b\\c&\BpdOldLine{{}=d_1}",result)
         self.assertIn(r"\begin{split}a&=b\\c&\BpdNewLine{{}=d_2}",result)
+
+    def test_inserted_math_has_color_without_underline(self):
+        for name in ("BpdNewMath", "BpdNewLine"):
+            definition=proof.STYLE.split("\\newcommand{\\"+name+"}")[1].split(r"\new")[0]
+            self.assertIn(r"\color{BpdGreen}",definition)
+            self.assertNotRegex(definition,r"\\(?:uline|rule|BpdNewCell)\b")
+        text=self.mark("An observation.\n",r"Take $x_{1}$ and \(y\) instead."+"\n"+display("x=1"))
+        self.assertNotIn(r"\uline{Revised equation}",text)
+        self.assertIn(r"\BpdInline{$x_{1}$}",text)
+        self.assertIn(r"\BpdInline{\(y\)}",text)
+        self.assertIn(r"\DIFadd{Take ",text)

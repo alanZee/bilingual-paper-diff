@@ -57,6 +57,9 @@ def decode(files,root):
     return result
 
 
+PREVIEW_EDGE = 2800
+
+
 def preview(asset):
     name, data = asset
     try:
@@ -65,13 +68,13 @@ def preview(asset):
             import pypdfium2 as pdf
             with pdf.PdfDocument(data) as doc:
                 page = doc[0]
-                img = page.render(scale=min(2.5,1500/max(page.get_size()))).to_pil().copy()
+                img = page.render(scale=min(10,PREVIEW_EDGE/max(page.get_size()))).to_pil().copy()
                 page.close()
         elif name.lower().endswith((".png",".jpg",".jpeg",".webp")):
             img = Image.open(io.BytesIO(data))
         else:
             return ""
-        img.thumbnail((1500,1500))
+        img.thumbnail((PREVIEW_EDGE,PREVIEW_EDGE))
         out=io.BytesIO()
         img.save(out, format="PNG")
         return "data:image/png;base64,"+base64.b64encode(out.getvalue()).decode()

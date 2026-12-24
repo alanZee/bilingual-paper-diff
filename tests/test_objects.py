@@ -38,6 +38,17 @@ a = 4
 
 
 class ObjectTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("PIL"), "Optional image previews")
+    def test_zoom_preserves_figure_detail(self):
+        import base64
+        import io
+        from PIL import Image
+        buf=io.BytesIO()
+        Image.new("RGB",(2400,300),"white").save(buf,format="PNG")
+        url=manuscript.graphics.preview(("plot.png",buf.getvalue()))
+        with Image.open(io.BytesIO(base64.b64decode(url.split(",")[1]))) as img:
+            self.assertEqual(img.size,(2400,300))
+
     @unittest.skipUnless(all(shutil.which(p) for p in ("pdflatex","latexmk","latexdiff"))
                          and find_spec("PIL") and find_spec("pypdfium2"), "Optional TeX workflow")
     def test_three_versions(self):

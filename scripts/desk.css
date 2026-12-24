@@ -112,6 +112,8 @@ body:has(#new:checked,#old:checked) .graphic-label,.graphic-pair .accepted .grap
 body:has(#old:checked,#new:checked) .graphic-pair :is(del,ins),
 .graphic-pair .accepted {border:0;padding:0}
 .unit.equation {overflow-wrap:anywhere}
+body:has(#inline:checked) :is(.math-line ins,ins:has(>.math-line,>.display-math)) {text-decoration:none}
+body:has(#block:checked) .added ins:has(>.math-line,>.display-math) {color:var(--new)}
 .math-line {display:block;white-space:normal;line-height:1.9}
 .data-table {display:table;margin:.2em auto;border-block:1px solid #495558;border-collapse:collapse;
   font: .95em/1.45 "Times New Roman",serif;white-space:normal;text-align:left;font-variant-numeric:tabular-nums}
@@ -176,3 +178,29 @@ body:has(#old:checked,#new:checked) .graphic-pair :is(del,ins),
 .table-scroll td {padding:.32em .5em;white-space:nowrap;border-bottom:1px solid #dce4e9}
 .table-scroll tr:first-child {font-weight:bold;border-block:1px solid currentColor}
 @media print {#toc {display:none!important}}
+
+/* 插图和原排版的空白区域可点击放大，文字层保留选字和批注。 */
+.graphic-preview,.page-wrap,.page-text {cursor:zoom-in}
+.page-text span {cursor:text}
+main img[role=button]:focus-visible {outline:2px solid var(--accent)}
+#zoomViewer {border:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;
+  overflow:hidden;background:transparent;color:#173842}
+#zoomViewer[open] {display:flex;flex-direction:column}
+#zoomViewer::backdrop {background:#102228e8}
+#zoomViewer>div:first-child {background:#f7fafa;display:flex;align-items:center;justify-content:center;
+  flex-wrap:wrap;gap:8px;padding:10px 14px;box-shadow:0 2px 8px #10222845}
+#zoomViewer strong {margin-right:auto}
+#zoomViewer output {min-width:4.4em;text-align:center;font-variant-numeric:tabular-nums}
+#zoomViewer button {padding:5px 12px;min-width:34px;font-size:14px}
+#zoomViewer button:last-child {background:var(--accent);color:white;margin-left:auto}
+#zoomViewer>div:last-child {display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;cursor:zoom-out}
+#zoomViewer img {flex:none;margin:auto;background:white;user-select:none;touch-action:none;cursor:default}
+#zoomViewer img.movable {cursor:grab}
+#zoomViewer img.movable:active {cursor:grabbing}
+@media screen and (max-width:560px){
+  #zoomViewer strong {display:none}
+  #zoomViewer>div:first-child {gap:4px;padding:7px 5px}
+  #zoomViewer button {padding:5px 7px;font-size:13px}
+}
+@media screen {html:has(#zoomViewer[open]) {overflow:hidden}}
+@media print {#zoomViewer[open],#zoomViewer::backdrop {display:none}}

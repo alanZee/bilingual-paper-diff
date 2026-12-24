@@ -214,7 +214,79 @@
     if(!count)el('p',completed?'本稿尚无批准记录。':'没有待审修改。');
   }
   one('#edits').onclick=()=>listEdits();
+  // 放大只展示原图。修订详情仍可从图旁的标记或查看器中打开。
+  function enlarge(img,point){
+    const dialog=el('dialog','',document.body);
+    dialog.id='zoomViewer';
+    dialog.setAttribute('aria-label','图片查看器');
+    const bar=el('div','',dialog);
+    el('strong',img.alt,bar);
+    const minus=button('−',()=>zoom(scale/1.25),'',bar);
+    minus.setAttribute('aria-label','缩小');
+    const value=el('output','',bar);
+    const plus=button('+',()=>zoom(scale*1.25),'',bar);
+    plus.setAttribute('aria-label','放大');
+    button('适应窗口',()=>zoom(fit),'',bar);
+    const edit=img.closest('[data-group]');
+    if(edit && ['inline','block'].includes(view())){
+      button('修订详情',()=>{dialog.close();review(edit.dataset.group)},'',bar);
+    }
+    button('关闭',()=>dialog.close(),'',bar).autofocus=true;
+    const area=el('div','',dialog), pic=el('img','',area);
+    pic.alt=img.alt;pic.src=img.currentSrc||img.src;pic.draggable=false;
+    const original=img.getBoundingClientRect();
+    dialog.showModal();
+    const fit=Math.min(area.clientWidth/img.naturalWidth,area.clientHeight/img.naturalHeight);
+    let scale=fit,drag;
+    function zoom(next,x=area.clientWidth/2,y=area.clientHeight/2){
+      const frame=area.getBoundingClientRect(),prev=pic.getBoundingClientRect();
+      const anchor=point||[(x+frame.left-prev.left)/prev.width,(y+frame.top-prev.top)/prev.height];
+      point=null;
+      const max=Math.max(4,fit*6);
+      scale=Math.max(fit,Math.min(max,next));
+      pic.style.width=img.naturalWidth*scale+'px';
+      pic.style.height=img.naturalHeight*scale+'px';
+      area.scrollLeft=anchor[0]*pic.offsetWidth-x;
+      area.scrollTop=anchor[1]*pic.offsetHeight-y;
+      value.value=Math.round(scale*100)+'%';
+      minus.disabled=scale===fit;plus.disabled=scale===max;
+      pic.classList.toggle('movable',scale>fit);
+    }
+    const current=original.width/img.naturalWidth;
+    zoom(img.classList.contains('facsimile')||fit<=current?Math.max(fit,current*1.65):fit);
+    area.onwheel=e=>{
+      e.preventDefault();
+      const box=area.getBoundingClientRect();
+      zoom(scale*Math.exp(-Math.sign(e.deltaY)*.17),e.clientX-box.left,e.clientY-box.top);
+    };
+    pic.onpointerdown=e=>{
+      if(e.button!==0||scale<=fit)return;
+      pic.setPointerCapture(e.pointerId);
+      drag=[area.scrollLeft+e.clientX,area.scrollTop+e.clientY];
+    };
+    pic.onpointermove=e=>{
+      if(drag){area.scrollLeft=drag[0]-e.clientX;area.scrollTop=drag[1]-e.clientY}
+    };
+    pic.onlostpointercapture=()=>{drag=null};
+    area.onclick=e=>{if(e.target===area)dialog.close()};
+    dialog.onclose=()=>dialog.remove();
+  }
+  for(const img of many('main img.graphic-preview,main img.facsimile')){
+    img.tabIndex=0;img.title='点击放大';
+    img.setAttribute('role','button');
+    img.setAttribute('aria-label','放大查看'+img.alt);
+    img.onkeydown=e=>{
+      if(img.naturalWidth&&(e.key==='Enter'||e.key===' ')){e.preventDefault();enlarge(img,[.5,.5])}
+    };
+  }
   main.addEventListener('click',ev=>{
+    const page=ev.target.closest('.page-wrap');
+    const img=page?one('img',page):ev.target.closest('img.graphic-preview');
+    if(img&&img.naturalWidth&&noneSelected()&&!ev.target.closest('.page-text span')){
+      const rect=img.getBoundingClientRect();
+      enlarge(img,page?[(ev.clientX-rect.left)/rect.width,(ev.clientY-rect.top)/rect.height]:[.5,.5]);
+      return;
+    }
     const t=ev.target.closest('[data-edit]');
     if(t&&!t.classList.contains('accepted')&&noneSelected()&&['inline','block'].includes(view()))review(t.dataset.group);
   });
@@ -484,7 +556,7 @@
   document.addEventListener('pointerdown',dismissOutside,true);
   document.addEventListener('click',dismissOutside,true);
   one('#printProof').onclick=()=>window.print();
-  document.addEventListener('keydown',ev=>{if(ev.key==='Escape'){if(!panel.hidden)close();else if(!toc.hidden)toggleToc()}});
+  document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!one('#zoomViewer[open]')){if(!panel.hidden)close();else if(!toc.hidden)toggleToc()}});
   document.addEventListener('change',ev=>{
     if(!ev.target.matches('input[type=radio]'))return;
     if(ev.target.name==='proof'){if(!toc.hidden)openToc();return}
