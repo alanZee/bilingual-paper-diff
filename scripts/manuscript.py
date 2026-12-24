@@ -6,7 +6,6 @@ from datetime import datetime
 from difflib import SequenceMatcher
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
 import secrets
@@ -15,6 +14,7 @@ import tempfile
 
 import render
 import graphics
+from review import launch, save, state_file
 
 
 def digest(value):
@@ -27,13 +27,6 @@ def git(root, *args, codes=(0,)):
     if proc.returncode not in codes:
         raise ValueError(proc.stderr.decode(errors="replace")[:400])
     return proc.stdout.decode("utf-8")
-
-
-def save(path, body):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        f.write(body.encode("utf-8"))
-    os.replace(f.name, path)
 
 
 INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
@@ -331,12 +324,18 @@ def generate(main, before, after, project, epoch, description, args, assets):
     info = dict(project=project, git=True, single=not translated, meta=meta,
                 patch=patch(before, after), sources=after, epoch=epoch,
                 stamp=datetime.now().astimezone().isoformat(timespec="seconds"))
-    if args.state:
-        state = json.loads(args.state.read_text(encoding="utf-8"))
+    records = args.state or state_file(project, epoch)
+    if args.state or records.exists():
+        state = json.loads(records.read_text(encoding="utf-8"))
         if not isinstance(state,dict) or state.get("version") != 1 or not isinstance(state.get("approvals",{}),dict):
             raise ValueError("审阅记录格式错误")
         if state.get("project") != project:
             raise ValueError("审阅记录属于另一份手稿")
+        if state.get("epoch", epoch) != epoch:
+            raise ValueError("审阅记录属于另一轮")
+        # Don't copy private notes into an offline HTML unless explicitly requested.
+        if not args.state:
+            state = dict(version=1, project=project, epoch=epoch, approvals=state["approvals"], notes={})
         info["state"] = state
     extra = ""
     if args.compile:
@@ -357,6 +356,7 @@ def main():
     parser.add_argument("--next", action="store_true", help="明确开启新轮次，使用新的起点")
     parser.add_argument("--base", choices=("HEAD", "index"), help="仅在明确指定其他基准时使用")
     parser.add_argument("--out", type=Path, help="固定 HTML 路径，默认在私有目录中")
+    parser.add_argument("--live", action="store_true", help="启动本机审阅链接，自动同步批注与批准")
     parser.add_argument("--state", type=Path, help="浏览器导出的审阅记录")
     parser.add_argument("--view", choices=("inline", "block"), default="inline")
     parser.add_argument("--compile", choices=("pdflatex", "xelatex", "lualatex"),
@@ -374,7 +374,7 @@ def main():
         now = collect(source)
         current = graphics.files_for(source, now, None, prefix)
         if args.action == "start":
-            if args.base or args.out or args.compile or args.state:
+            if args.base or args.out or args.compile or args.state or args.live:
                 raise ValueError("生成选项只用于 build")
             if file.exists():
                 if not args.next:
@@ -420,7 +420,9 @@ def main():
         )):
             raise ValueError("出稿期间手稿或基线发生变化，请重新生成")
         save(target, page.replace("<head>", "<head>\n<meta " + marker + ">", 1))
-        print(target.resolve())
+        print(target.resolve(), flush=True)
+        if args.live:
+            launch(target)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.error(str(error))
 

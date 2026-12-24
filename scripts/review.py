@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Serve one trusted review on loopback and read its private, round-specific feedback."""
+import argparse
+import base64
+from contextlib import contextmanager
+from hashlib import sha256
+from http.client import HTTPConnection, HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+
+LIMIT = 8 * 1024 * 1024
+FIELDS = ("notes", "approvals")
+HOST = "127.0.0.1"
+
+
+def save(path, body):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(body.encode("utf-8"))
+    os.replace(f.name, path)
+
+
+class Conflict(ValueError):
+    """An edit was based on an obsolete version of the same record."""
+
+
+def state_file(project, epoch, root=None):
+    if not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{24}", s) for s in (project, epoch)):
+        raise ValueError("无效稿件或轮次")
+    root = root or Path(os.environ.get("BILINGUAL_REVIEW_HOME",
+                                       Path.home()/".local"/"state"/"bilingual-paper-diff"))
+    return root / project / epoch / "review-state.json"
+
+
+@contextmanager
+def locked(folder):
+    # Separate local links to two batches of the same round can write concurrently.
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (folder / ".lock").open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def settings(page):
+    marker = '<script type="application/json" id="settings">'
+    start = page.rfind(marker)
+    if start < 0:
+        raise ValueError("此文件没有交互审阅信息")
+    return json.loads(page[start + len(marker):page.index("</script>", start)])
+
+
+def script_hash(script):
+    return "script-src 'sha256-" + base64.b64encode(sha256(script.encode()).digest()).decode() + "'"
+
+
+class Store:
+    def __init__(self, page, root=None):
+        self.page = page.resolve(strict=True)
+        self.page_id = sha256(str(self.page).encode()).hexdigest()[:24]
+        info = settings(self.page.read_text(encoding="utf-8"))
+        self.project = info["project"]
+        # Older pages had no epoch. Never join two such pages by title alone.
+        self.epoch = info.get("epoch", self.page_id)
+        self.path = state_file(self.project, self.epoch, root)
+        self.embedded = info.get("state")
+        if isinstance(self.embedded, dict):
+            self.embedded.setdefault("notes", {})
+
+    def validate(self, data, legacy=False):
+        if (not isinstance(data, dict) or data.get("version") != 1
+                or data.get("project") != self.project
+                or data.get("epoch", self.epoch if legacy else None) != self.epoch):
+            raise ValueError("记录与稿件或轮次不匹配")
+        for field in FIELDS:
+            rows = data.get(field)
+            if not isinstance(rows, dict):
+                raise ValueError("缺少记录字段")
+            for key, row in rows.items():
+                if (not re.fullmatch("[a-zA-Z0-9-]{8,80}", key) or not isinstance(row, dict)
+                        or type(row.get("at")) is not int or not 0 < row["at"] < 2**53):
+                    raise ValueError("错误的记录编号或时间")
+                if field == "approvals":
+                    if type(row.get("yes")) is not bool:
+                        raise ValueError("无效批准记录")
+                elif row.get("deleted") is not True:
+                    anchor = row.get("anchor")
+                    if (row.get("deleted") or not isinstance(row.get("text"), str)
+                            or not isinstance(anchor, dict) or not isinstance(anchor.get("quote"), str)):
+                        raise ValueError("无效批注")
+        return data
+
+    def read(self):
+        if not self.path.exists():
+            return dict(version=1, project=self.project, epoch=self.epoch, notes={}, approvals={})
+        return self.validate(json.loads(self.path.read_text(encoding="utf-8")))
+
+    def write(self, data, before=None):
+        """Merge independent edits. A retry after a lost response is idempotent."""
+        self.validate(data, legacy=before is None)
+        if before is not None:
+            self.validate(before)
+        with locked(self.path.parent):
+            current = self.read()
+            changed = not self.path.exists()
+            for field in FIELDS:
+                for key, new in data[field].items():
+                    old = current[field].get(key)
+                    if old == new:
+                        continue
+                    if before is None:  # explicit import of a previous export
+                        if old and old["at"] > new["at"]:
+                            continue
+                    else:
+                        base = before[field].get(key)
+                        if base == new:
+                            continue
+                        if base != old:
+                            raise Conflict("另一页面已修改同一条记录")
+                    if old and new["at"] <= old["at"]:
+                        raise Conflict("记录时间冲突")
+                    current[field][key] = new
+                    changed = True
+            if changed:
+                save(self.path, json.dumps(current, ensure_ascii=False, indent=2, allow_nan=False))
+            return current
+
+    def html(self):
+        """Adapt only the in-memory copy, including older interactive pages."""
+        page = self.page.read_text(encoding="utf-8")
+        info = settings(page)
+        if (info["project"], info.get("epoch", self.page_id)) != (self.project, self.epoch):
+            raise Conflict("稿件或轮次已变，请使用新链接")
+        head, _, rest = page.rpartition("<script>")
+        script, _, tail = rest.partition("</script>")
+        original = script_hash(script)
+        if original not in head[:2048] or "  function read(){" not in script or "  const notes=()" not in script:
+            raise ValueError("无法识别此版本的审阅脚本")
+        sync = Path(__file__).with_name("sync.js").read_text(encoding="utf-8")
+        snapshot = json.dumps(self.read(), ensure_ascii=True).replace("<", "\\u003c")
+        # The inline adapter is shared by current and pre-sync offline manuscripts.
+        script = (script[:script.index("  function read(){")] + sync
+                  + script[script.index("  const notes=()"):])
+        script = script.replace("  const key='paper-review.v1.'+config.project;", "")
+        script = re.sub(r"  window.addEventListener\('storage',[^\n]*\n[^\n]*\n  \}\}?\);", "", script, count=1, flags=re.S)
+        script = re.sub(r"    el\('p',persistent\?.*?\);\n",
+                        "    el('p','批注与批准自动写入本机。导出仅用于备份或跨设备交接。');\n", script, count=1)
+        script = script.replace("data.version!==1", "data.version!==1 || (data.epoch && data.epoch!==state.epoch)", 1)
+        script = script.replace("null /*RECORD*/", snapshot, 1)
+        head = head.replace(original, script_hash(script) + "; connect-src 'self'", 1)
+        return head + "<script>" + script + "</script>" + tail
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass  # Never log the private link or its contents.
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(10)
+
+    def reply(self, status, body="", kind="text/plain"):
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def allowed(self, suffix):
+        return self.headers.get("Host") == self.server.host and self.path == self.server.route + suffix
+
+    def do_GET(self):
+        if self.allowed("ready"):
+            return self.reply(200, "ready")
+        if not self.allowed(""):
+            return self.reply(404)
+        self.server.last = time.monotonic()
+        try:
+            page = self.server.store.html()
+        except (OSError, ValueError, KeyError):
+            return self.reply(409, "审阅页已变更或无法读取，请重新生成审阅链接。")
+        self.reply(200, page, "text/html")
+
+    def do_POST(self):
+        if (not self.allowed("state") or self.headers.get("Origin") != "http://" + self.server.host
+                or self.headers.get_content_type() != "application/json"):
+            return self.reply(403)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= LIMIT:
+                return self.reply(413)
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict) or not isinstance(data.get("before"), dict):
+                return self.reply(400)
+            current = self.server.store.write(data["next"], data["before"])
+        except Conflict:
+            return self.reply(409)
+        except (KeyError, ValueError, RecursionError):
+            return self.reply(400)
+        except OSError:
+            return self.reply(500)
+        self.server.last = time.monotonic()
+        self.reply(200, json.dumps(current, ensure_ascii=False), "application/json")
+
+
+def serve(store):
+    folder = store.path.parent
+    endpoint = folder / (store.page_id + ".json")
+    with locked(folder):
+        link = json.loads(endpoint.read_text()) if endpoint.exists() else {}
+        port = link.get("port", 0)
+        route = link.get("route", "/" + secrets.token_urlsafe(24) + "/")
+        try:
+            server = ThreadingHTTPServer((HOST, port), Handler)
+        except OSError:
+            if not port:
+                raise
+            conn = HTTPConnection(HOST, port, timeout=1)
+            try:
+                conn.request("GET", route + "ready")
+                if conn.getresponse().read(12) == b"ready":
+                    print(f"http://{HOST}:{port}{route}", flush=True)
+                    return
+            except (OSError, HTTPException):
+                pass
+            finally:
+                conn.close()
+            raise ValueError("原端口被占用，请关闭占用进程后重试")
+        server.host = f"{HOST}:{server.server_port}"
+        server.store, server.route = store, route
+        save(endpoint, json.dumps(dict(port=server.server_port, route=route)))
+    with server:
+        server.timeout = 5
+        server.last = time.monotonic()
+        print("http://" + server.host + route, flush=True)
+        while time.monotonic() - server.last < 12 * 3600:
+            server.handle_request()
+
+
+def launch(page, imported=None, foreground=False):
+    if not foreground:
+        cmd = [sys.executable, str(Path(__file__).resolve()), "serve", str(page), "--foreground"]
+        if imported:
+            cmd.extend(["--import-state", str(imported)])
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, start_new_session=True, text=True)
+        with proc.stdout:
+            url = proc.stdout.readline().strip()
+            if not url.startswith("http://127.0.0.1:"):
+                raise ValueError(url + proc.stdout.read())
+            print(url, flush=True)
+            print("本机审阅记录", Store(page).path)
+            return
+    store = Store(page)
+    store.html()  # Check template compatibility before importing anything.
+    if imported:
+        store.write(json.loads(imported.read_text(encoding="utf-8")))
+    if store.embedded or not store.path.exists():
+        store.write(store.embedded or store.read())
+    serve(store)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("serve", "read"))
+    parser.add_argument("page", type=Path)
+    parser.add_argument("--import-state", type=Path, help="首次迁入旧页导出的记录")
+    parser.add_argument("--foreground", action="store_true", help="前台运行，Ctrl-C 停止")
+    args = parser.parse_args()
+    try:
+        if args.action == "read":
+            store = Store(args.page)
+            if not store.path.exists():
+                raise ValueError("本轮没有同步文件，请核查是否使用了本机审阅链接")
+            print(json.dumps(store.read(), ensure_ascii=False, indent=2))
+        else:
+            launch(args.page, args.import_state, args.foreground)
+    except (OSError, ValueError, KeyError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

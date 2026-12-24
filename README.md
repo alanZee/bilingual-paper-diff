@@ -1,6 +1,6 @@
 # 学术-修订审阅稿 · Bilingual Paper Diff
 
-**Review a full manuscript in one offline HTML file.** Compare the current Git working tree with the start of a revision round. Select text to comment, approve individual edits and export the current view to PDF.
+**Review a full manuscript with local autosave or a standalone HTML file.** Compare the current Git working tree with the start of a revision round. Select text to comment, approve individual edits and export the current view to PDF.
 
 [下载交互式 HTML 示例](https://github.com/alanZee/bilingual-paper-diff/raw/refs/heads/main/examples/review.html) · [查看原排版差异稿 PDF](examples/review.pdf) · [技能说明](SKILL.md) · [English](#english-quick-start)
 
@@ -15,7 +15,8 @@
 - **批注**　选中文字，点“添加批注”。保存后侧栏自动收起，右上角短暂提示新增条数和当前总数。在“批注”中定位、修改或删除。误删后 10 秒内可点“撤销”。提示消失后仍能从“批注 → 最近删除”逐条恢复，刷新或关页后清空。原文变化或多处匹配时请据引文复核。扫描图片没有可选文字。
 - **批准**　点击标色处，选“批准此处”。同段其他改动仍待审。在“待审 → 查看已批准”可撤销。配对的改动可在任一栏一并批准或撤销。配对先看同段内唯一的数值变化或共用术语，再参考句界。若同句有多处改动难以逐项配对，导航合并定位，详情中仍可分别批准。仅改译文时保留独立入口。批准只影响审阅标记，不回写论文，也不执行 Git 操作。
 - **导出 PDF**　点击页顶按钮，在浏览器打印窗口选择“存储为 PDF”。打印沿用当前范围、语言和标记，省去工具栏和批注面板。需要分享批注时单独导出审阅记录。内置预览器若不支持打印，请在桌面浏览器中打开 HTML。
-- **保存记录**　批注和批准保存在当前浏览器。每批更新同一路径下的 HTML，刷新后继续。若浏览器限制本地文件存储，或要更换路径、浏览器和设备，请先在“审阅记录”中导出 JSON，随后导入新页面或交给生成者。记录仅与对应稿件合并。离线文件不会自动将批注发给作者或代理。
+- **本机自动保存**　使用代理提供的本机链接。添加、修改、删除、恢复批注以及批准、撤销批准后，等待工具栏显示“已同步到本机”。随后只需告诉同机代理“审阅完了”，无需传文件。下载示例或直接双击 HTML 时，记录仅存于当前浏览器。
+- **同步失败**　页面保留未同步的编辑并自动重试。请保留页面，直到确认同步成功。同一记录在两页分别修改时，后提交的页面提示冲突。可先手工导出保留该页内容，再点击冲突提示读取磁盘版本。跨设备、离线或备份时使用“审阅记录 → 导出记录”。
 
 ## 安装与使用
 
@@ -37,8 +38,11 @@ git clone https://github.com/alanZee/bilingual-paper-diff.git ~/.codex/skills/bi
 # 动笔前运行一次
 python3 scripts/manuscript.py start /project/main.tex
 
-# 每批改完后运行，输出 review.html 的位置
-python3 scripts/manuscript.py build /project/main.tex
+# 每批改完后运行，打开输出中的本机链接
+python3 scripts/manuscript.py build /project/main.tex --live
+
+# 收到审阅完成的通知后，用上一步输出的 HTML 路径读取记录
+python3 scripts/review.py read /path/to/review.html
 
 # 只有明确开启新一轮时，才在动笔前替换上轮起点
 python3 scripts/manuscript.py start /project/main.tex --next
@@ -50,6 +54,7 @@ python3 scripts/manuscript.py start /project/main.tex --next
 
 | 选项 | 作用 |
 |---|---|
+| `--live` | 启动本机自动保存。技能默认使用此选项。省略时命令行只生成 HTML |
 | `--session DIR` | 每次指向同一私有目录。默认按手稿入口路径区分，位于 `~/.local/state/bilingual-paper-diff/` |
 | `--out FILE.html` | 指定固定输出路径。默认更新本稿目录内的 `review.html` |
 | `--view block` | 默认打开分块对照，仍可切换到行内修订 |
@@ -64,7 +69,7 @@ python3 scripts/manuscript.py start /project/main.tex --next
 
 **原排版** 默认进入差异稿。顶部可选原稿、差异稿或修订后稿，每版均能选字批注和导出 PDF。原稿和修订后稿分别从本轮起点和生成时的工作区编译。差异稿以红色删除线和绿色下划线标记正文，图、表、独立公式和算法按红色减号、绿色加号及底色对照。结构匹配时，简单表格中更改的单元格和简单公式中替换的数值、变量另有删除线和下划线。复杂结构保留整块，允许跨页的公式只给版本栏着色。公式环境和浮动体宜独立起行。复杂宏、跨页表格等请逐页核对两份清稿。差异稿的分页和编号可能随对照内容改变。
 
-原排版固定在编译时。网页上的批准即时更新行内和分块视图。导出审阅记录后用 `build … --state review-state.json --compile pdflatex` 重新生成，才能将批准同步到排版差异稿。已批准文字计入差异稿的对照文本，原稿依然保留本轮起点。
+原排版固定在编译时。网页上的批准即时更新行内和分块视图。用 `build … --live --compile pdflatex` 重新生成时自动带入本轮已同步的批准。离线交接时可另加 `--state review-state.json`。已批准文字计入差异稿的对照文本，原稿依然保留本轮起点。
 
 编译需要可信模板、匹配的 TeX 引擎、latexmk、latexdiff、ulem 及手稿自身依赖。下方虚构示例另用 standalone 生成同名的采样图。
 
@@ -77,12 +82,25 @@ python3 examples/demo.py --out output/demo.html
 
 已有材料可沿用[已标记双语 PDF 页面](references/original-layout.md)或[已对齐段落清单](references/alignment.md)。静态页面缺少源码级批准和筛选信息。
 
+### 本机链接与旧页迁移
+
+已有本技能生成的交互式 HTML 时，可直接启动本机服务。首次迁入原浏览器导出的记录时加上第二个选项，平时只需第一条命令。
+
+```bash
+python3 scripts/review.py serve /path/to/review.html
+python3 scripts/review.py serve /path/to/review.html --import-state /path/to/review-state.json
+```
+
+仅为自己信任的审阅页启动服务。每个链接只提供指定的 HTML 和本轮审阅记录的同步功能，监听 `127.0.0.1`，不共享所在目录。链接仅供本机私用。服务默认在后台运行，无活动 12 小时后退出。需要时重新运行 `serve`，也可用 `serve … --foreground` 在前台启动后按 Ctrl+C 停止。旧离线页中尚未导出的批注需要从原浏览器迁入一次。
+
+记录文件默认位于 `~/.local/state/bilingual-paper-diff/<project>/<epoch>/review-state.json`，服务退出后仍可读取。相同稿件和轮次共享记录，缺少轮次标记的旧页按文件路径隔离。请勿用同一路径覆盖无轮次标记的其他稿件。可用环境变量 `BILINGUAL_REVIEW_HOME` 指定私有记录根目录，启动、出稿和读取时须一致。每次保存按条目合并，保留删除与撤销标记。读取时跳过 `deleted: true`，批准仅认 `yes: true`。不会将批注自动写入手稿或上传到 Git。
+
 **隐私**　HTML 内含手稿源文、注释和已删除的内容。切换视图不清除这些信息。审阅稿、起点和记录均应私存。仅编译可信模板，关闭 shell escape 无法隔离全部 TeX 行为。
 
 ## English quick start
 
-Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex` and refresh the same HTML file. Use `start /project/main.tex --next` only when a new round begins. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to compile the original, redline and revised versions with latexmk, latexdiff, ulem, pypdfium2 and Pillow. Matching edits in both languages share a single navigation stop. Both columns show the same figures, tables and display equations. The typeset redline pairs changed objects and marks edited cells and symbols in simple cases. To sync browser approvals to the typeset redline, export the record and rebuild with `--state review-state.json`.
+Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex --live` and open the private loopback URL. Read saved feedback with `python3 scripts/review.py read /path/to/review.html`. Restart the link with `python3 scripts/review.py serve /path/to/review.html` after 12 idle hours. Use `start /project/main.tex --next` only when a new round begins. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to compile the original, redline and revised versions with latexmk, latexdiff, ulem, pypdfium2 and Pillow. Matching edits in both languages share a single navigation stop. Both columns show the same figures, tables and display equations. The typeset redline pairs changed objects and marks edited cells and symbols in simple cases. Rebuilding automatically applies synced approvals to the typeset redline.
 
-Read the full paper or filter to pending passages. Switch between inline and stacked edits. Select text to comment, click a change to approve it, and use **导出 PDF** to print the current view to PDF. Approvals and notes live in the browser. Export the review record before switching browsers or locations. Both the HTML and the local round data contain private manuscript text.
+Read the full paper or filter to pending passages. Switch between inline and stacked edits. Select text to comment, click a change to approve it, and use **导出 PDF** to print the current view to PDF. The local link saves notes and decisions to a private file. Opening the standalone HTML directly uses browser storage only. Export the record for offline handoff or a different machine. Both the HTML and the local round data contain private manuscript text.
 
 [MIT License](LICENSE)
