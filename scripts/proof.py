@@ -1,12 +1,11 @@
 """Keep floats and displayed mathematics intact while latexdiff marks prose."""
-from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 import re
 import subprocess
 
 from graphics import GRAPHIC
-from objects import TABLE, FORMULA, GREEK, table_parts
+from objects import DISPLAY, math_key, TABLE, FORMULA, GREEK, table_parts
 
 OBJECT = re.compile(
     r'(?ms)^[ \t]*(?:(?P<wide>\\twocolumn\s*\[\s*\{\s*\\begin\{minipage\}.*?\\end\{minipage\}\s*\}\s*\])|\\begin\{(?P<env>figure\*?|table\*?|algorithm\*?|equation\*?|'
@@ -37,15 +36,12 @@ def flatten(files, entry):
 
 def split(source):
     parts, keys, objects = [], [], []
-    counts = Counter()
     end=0
     for m in OBJECT.finditer(source):
         parts.append(source[end:m.start()])
         name="wide" if m["wide"] else (m["env"] or "equation").rstrip("*")
         label=LABEL.search(m[0])
         key=(name,label[1] if label else "")
-        counts[key]+=1
-        key=(*key,counts[key])
         keys.append(key)
         objects.append(m[0])
         end=m.end()
@@ -63,6 +59,12 @@ STYLE = r"""
 \newcommand{\BpdNewCell}[1]{{\setlength\fboxsep{.5pt}\colorbox{BpdPlus}{\color{BpdGreen}\uline{#1}}}}
 \newcommand{\BpdOldMath}[1]{\mbox{\BpdOldCell{$#1$}}}
 \newcommand{\BpdNewMath}[1]{\mbox{\BpdNewCell{$#1$}}}
+\newcommand{\BpdOldLine}[1]{\hbox{\color{BpdRed}%
+  \setbox0=\hbox{$\displaystyle #1$}%
+  \rlap{\raise.55ex\hbox{\rule{\wd0}{.5pt}}}\box0}}
+\newcommand{\BpdNewLine}[1]{\hbox{\color{BpdGreen}%
+  \setbox0=\hbox{$\displaystyle #1$}%
+  \rlap{\lower\dimexpr\dp0+1.6pt\relax\hbox{\rule{\wd0}{.45pt}}}\box0}}
 \newsavebox{\BpdBox}
 \newenvironment{BpdObject}[1]{\par\smallskip\noindent
   \def\BpdTint{#1}\setlength\fboxsep{4pt}%
@@ -115,7 +117,59 @@ def local_marks(old,new):
     return old,new
 
 
-def tagged(text, name, old, number, labels=()):
+# Keep labels, alignment tabs and row boundaries outside the marked math boxes.
+DISPLAY_BODY = re.compile(
+    r'(\s*(?:\\begin\{(?:alignat\*?\}\s*\{\d+|[a-z]+\*?)\}|\\\[|\$\$))'
+    r'(.*?)(\\end\{[a-z]+\*?\}|\\\]|\$\$)\s*$', re.S)
+BREAK = re.compile(r'\\(begin|end)\{[a-zA-Z*]+\}|[{}&]|\\\\\*?(?:\s*\[[^]]*\])?|\\.')
+META = re.compile(r'\\(?:label|tag\*?)\s*\{(?:[^{}]|\{[^{}]*\})*\}|\\(?:notag|nonumber)\b')
+INNER = re.compile(r'(\s*(?:\\label\s*\{[^{}]*\}\s*)*\\begin\{(aligned|gathered|split)\}(?:\[[tbc]\])?)(.*)(\\end\{\2\}\s*(?:\\label\s*\{[^{}]*\}\s*)*)$',re.S)
+
+
+def cells(body):
+    """Only separate top-level alignment cells, never a nested matrix or argument."""
+    depth=start=0
+    for m in BREAK.finditer(body):
+        if m[1] or m[0] in ('{','}'):
+            depth += 1 if m[1]=='begin' or m[0]=='{' else -1
+        elif not depth and (m[0]=='&' or m[0].startswith(r'\\')):
+            yield body[start:m.start()],m[0]
+            start=m.end()
+    yield body[start:],''
+
+
+def mark_display(text,old,other=None):
+    """Color actual formulae. Do not decorate unchanged cells or their equation numbers."""
+    def unpack(src):
+        src=re.sub(r'(?m)(?<!\\)((?:\\\\)*)%[^\n]*',r'\1',src)
+        match=DISPLAY_BODY.fullmatch(src)
+        head,body,tail=match.groups()
+        inner=INNER.fullmatch(body)
+        if inner:
+            head,body,tail=head+inner[1],inner[3],inner[4]+tail
+        return head,list(cells(body)),tail
+
+    head,parts,tail=unpack(text)
+    peer=unpack(other)[1] if other else []
+    same_shape=[sep[:1] for _,sep in peer]==[sep[:1] for _,sep in parts]
+    command=r"\BpdOldLine" if old else r"\BpdNewLine"
+    result=[head]
+    for i,(cell,sep) in enumerate(parts):
+        body=META.sub('',cell).strip()
+        if (not body or (same_shape and math_key(cell)==math_key(peer[i][0]))
+                or r"\BpdOldMath{" in body or r"\BpdNewMath{" in body):
+            result.append(cell)
+        else:
+            # In amsmath a right-hand cell starts with an implicit empty atom.
+            if i and parts[i-1][1]=='&':
+                body='{}'+body
+            result.append(command+'{'+body+'}')
+            result.extend(m[0] for m in META.finditer(cell))
+        result.append(sep)
+    return ''.join(result)+tail
+
+
+def tagged(text, name, old, number, labels=(), other=None):
     kind = {"wide":"Figure","figure":"Figure","table":"Table","tabular":"Table","tabularx":"Table",
             "algorithm":"Algorithm"}.get(name,"Equation")
     tag = ("Original" if old else "Revised")+" "+kind.lower()
@@ -127,6 +181,12 @@ def tagged(text, name, old, number, labels=()):
     begin = r"\begin{BpdObject}{"+tint+"}\n"+banner
     end = "\n"+r"\end{BpdObject}"+"\n"
     counter = "equation" if kind=="Equation" else kind.lower()
+    if kind=="Equation":
+        text=mark_display(text,old,other)
+        # A standalone removal has no revised equation number. Reusing the next
+        # new number here would label several unrelated removals identically.
+        if old and other is None and name=="equation" and not LABEL.search(text) and r"\tag" not in text:
+            text=re.sub(r'(\\(?:begin|end))\{equation\}',r'\1{displaymath}',text)
     if old:
         text=LABEL.sub(lambda m:r"\relax{}" if m[1] in labels else m[0],text)
     if name in ("figure","table","algorithm"):
@@ -151,10 +211,27 @@ def tagged(text, name, old, number, labels=()):
             +text+"\n"+r"\setcounter{"+counter+r"}{\BpdSaved}\endgroup")
 
 
-def redline(directory, old, new, previous, current):
-    def visual(text):
-        return re.sub(r'(?m)^[ \t]*%[^\n]*\n?', '', text).strip()
+def visual(name,text):
+    if name in DISPLAY:
+        return math_key(text)
+    return re.sub(r'(?m)^[ \t]*%[^\n]*\n?', '', text).strip()
 
+
+def matches(a,b,before,after):
+    """Match intact objects first. Only pair replacements in the intervening gaps."""
+    def signatures(keys,items):
+        return [(name,visual(name,body)) for (name,_),body in zip(keys,items)]
+    anchors=SequenceMatcher(None,signatures(a,before),signatures(b,after),autojunk=False)
+    for op,i,j,k,l in anchors.get_opcodes():
+        if op!='replace':
+            yield op,i,j,k,l
+            continue
+        # Changed objects with a common label, or anonymous objects locally in order.
+        for kind,x,y,u,v in SequenceMatcher(None,a[i:j],b[k:l],autojunk=False).get_opcodes():
+            yield kind,i+x,i+y,k+u,k+v
+
+
+def redline(directory, old, new, previous, current):
     # Distinct filenames matter even when an author replaces a PDF in place.
     def old_resource(m):
         name=m[1]
@@ -173,15 +250,15 @@ def redline(directory, old, new, previous, current):
         return r"\BpdReviewObject{"+str(index)+"}\n"
     # Matched objects share a placeholder. Never split an alignment,
     # caption or tabular environment into incomplete old/new token sequences.
-    for op,i,j,k,l in SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+    for op,i,j,k,l in matches(a,b,before,after):
         if op=="equal":
             for x,y in zip(range(i,j),range(k,l)):
                 old_text,new_text=before[x],after[y]
                 value=new_text
-                if visual(old_text)!=visual(new_text):
+                if visual(a[x][0],old_text)!=visual(b[y][0],new_text):
                     old_text,new_text=local_marks(old_text,new_text)
-                    value=(tagged(old_text,a[x][0],True,x,labels)+"\n"+
-                           tagged(new_text,b[y][0],False,y))
+                    value=(tagged(old_text,a[x][0],True,x,labels,new_text)+"\n"+
+                           tagged(new_text,b[y][0],False,y,other=old_text))
                 label=token(value)
                 left[x]+=label
                 right[y]+=label

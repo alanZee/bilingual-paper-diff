@@ -66,3 +66,16 @@ def readable(markup):
     if re.search(r'[\\{}_^$%#~]',body):
         return markup
     return '<span class="math-line">'+re.sub(r'-(?=[0-9])','−',body)+'</span>'
+
+
+DISPLAY = {"equation","displaymath","align","alignat","gather","multline"}
+LABEL = re.compile(r'\\label\s*\{[^{}]*\}')
+
+
+def math_key(source):
+    """Compare TeX math tokens, keeping explicit spacing and text but not labels."""
+    body = re.sub(r'(?m)(?<!\\)((?:\\\\)*)%[^\n]*', r'\1', source)
+    body = LABEL.sub("",body).strip()
+    if re.search(r'\\(?:text\w*|mbox|hbox|operatorname)\b',body):
+        return body
+    return tuple(re.findall(r'\\[A-Za-z@]+|\\.|[^\s]',body))

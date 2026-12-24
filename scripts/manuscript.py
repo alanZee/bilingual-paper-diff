@@ -14,6 +14,7 @@ import tempfile
 
 import render
 import graphics
+from objects import DISPLAY, math_key
 from review import launch, save, state_file
 import gateway
 
@@ -260,6 +261,8 @@ def rows(base, now, entry, epoch, assets, pairs):
                   if u else [] for u, files in zip((old,new),assets)]
         changed_image = images[0] != images[1] and any(images)
         en = [u.en if u else "" for u in (old, new)]
+        if old and new and unit.role.rstrip("*") in DISPLAY and math_key(en[0]) == math_key(en[1]):
+            en[0] = en[1]
         zh = [u.zh if u else "" for u in (old, new)]
         if old:
             last = f"{old.file}:{old.line}"
