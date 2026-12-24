@@ -1,78 +1,112 @@
-/* 同一份排版用于屏幕与打印。审阅行的两栏从同一高度开始。 */
+/* 审阅控件与论文分开，打印时只保留稿件。 */
 :root {
-  --ink:#14191b; --muted:#495f65; --accent:#00665f; --rule:#cddad8;
+  --muted:#51616c; --paper:#fff; --accent:#174d5b; --old:#b51f2b; --new:#15559d;
   --sans:system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
 }
 * {box-sizing:border-box}
-body {margin:0; background:#eff3f2; color:var(--ink); font:16px/1.5 var(--sans)}
-main {margin:32px auto; max-width:1250px; padding:36px 4%; background:white; border-top:4px solid var(--accent)}
-.mast, .meta, nav {display:flex; align-items:center; flex-wrap:wrap; gap:6px 15px; font-size:.86em}
-.mast {justify-content:space-between; color:var(--accent)}
-.mast span {margin-left:10px; font:600 .85em var(--sans); letter-spacing:.16em}
-.key {display:flex; gap:16px; color:black}
-h1 {font:600 1.65em/1.35 var(--sans); margin:.58em 0 .42em; letter-spacing:-.015em}
-.meta {color:var(--muted); margin-bottom:1.55em; gap:6px 10px}
-.meta span {margin-left:auto}
-.meta b {font-weight:550}
-nav {position:sticky; top:0; background:white; padding:9px 0; gap:5px; border-top:1px solid var(--rule)}
-nav label {padding:6px 13px; cursor:pointer; border-radius:5px; color:var(--muted)}
-nav input {position:absolute; opacity:0; width:1px; height:1px}
-nav input:checked + label {background:var(--accent); color:white}
-nav input:focus-visible + label {outline:2px solid #15559d; outline-offset:2px}
-nav label:last-child {margin-left:auto; border:1px solid var(--rule)}
-table {table-layout:fixed; border-collapse:collapse; width:100%}
-.index {width:9%}
-th, td {text-align:left; vertical-align:top; padding:.85em 1em; border-bottom:1px solid var(--rule); overflow-wrap:anywhere}
-th {color:var(--muted); font:500 .8em/1.65 var(--sans); font-variant-numeric:tabular-nums}
-th:first-child {padding-left:.4em; padding-right:.25em}
-thead th {border-top:1.5px solid var(--accent); color:var(--accent); font-size:.9em; font-weight:650; padding-block:.52em}
-tbody th {padding-top:1.4em}
-td {font:1.18em/1.62 "Times New Roman","Liberation Serif",serif; color:#000}
-td[lang="zh-Hans"] {font:1em/1.9 "Times New Roman","Liberation Serif","Songti SC","Noto Serif CJK SC",SimSun,"PingFang SC",serif}
-td + td, thead th:last-child {border-left:1px solid var(--rule)}
-td div {white-space:pre-wrap}
-small {display:block; margin-top:.45em; font:normal .82em/1.6 var(--sans); color:var(--muted)}
-.heading {background:#f1f6f5; break-after:avoid}
-.heading td {font:650 1.02em/1.65 var(--sans); padding-block:.56em}
-.heading th {padding-top:.76em}
-.caption {font-size:.94em}
-.equation td {font-family:"Cambria Math","STIX Two Math",serif}
-del {color:#b51f2b; text-decoration:line-through; text-decoration-thickness:.085em; text-decoration-skip-ink:none}
-ins {color:#15559d; text-decoration:none}
-del + ins {margin-inline-start:.28em}
-.block del + ins {display:block; margin:0}
-.block del {display:block}
-@media screen {
-  main:has(#old:checked) table ins, main:has(#new:checked) table del,
-  main:has(#old:checked) .added, main:has(#new:checked) .removed,
-  main:has(#only:checked) .same:not(.heading) {display:none}
-  main:has(#old:checked,#new:checked) td :is(del,ins) {color:inherit; text-decoration:none; margin:0}
+body {margin:0; background:#e9edef; color:#101010; font:14px/1.5 var(--sans)}
+header {position:sticky; top:0; z-index:2; background:#fcfdfd; border-bottom:1px solid #d1d9dd}
+nav {max-width:1500px; margin:auto; display:flex; align-items:center; justify-content:space-between;
+     flex-wrap:wrap; gap:8px 16px; padding:12px 2.4vw; color:#20363f}
+nav strong {flex:1; overflow-wrap:anywhere; font-size:14px; font-weight:600}
+nav strong span {color:#7c898e; padding:0 .45em}
+.group {display:flex; gap:2px; padding:3px; background:#edf1f3; border-radius:8px}
+input {position:absolute; opacity:0; width:1px; height:1px}
+label,button {color:#374b55; font:500 13px/1.55 var(--sans); padding:5px 13px;
+              cursor:pointer; white-space:nowrap; border-radius:6px}
+label:hover,button:hover {background:#dfe7ea}
+input:checked + label {background:var(--accent); color:white}
+input:focus-visible + label, button:focus-visible {outline:2px solid #15559d; outline-offset:2px}
+button {background:white; border:1px solid #ccd6db; font-size:16px; padding:2px 9px}
+footer {font-size:12px; margin:18px auto 36px; color:var(--muted); text-align:center}
+main {margin:24px auto; width:96%; max-width:1500px}
+.spread {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px}
+.paper,.facsimile {background:var(--paper); box-shadow:0 1px 4px #1c39401a,0 8px 32px #1c394008}
+.paper {padding:clamp(26px,4vw,74px); color:#000; overflow-wrap:anywhere;
+        font:clamp(16px,1.36vw,20px)/1.55 "Times New Roman","Liberation Serif",serif}
+.paper.zh {font:clamp(15px,1.17vw,18px)/1.86 "Times New Roman","Songti SC","Noto Serif CJK SC",SimSun,serif}
+.unit {white-space:pre-wrap; margin:0; text-align:justify; orphans:3; widows:3}
+.title {font-size:1.78em; text-align:center; line-height:1.19; margin:.15em 0 .56em; text-wrap:balance}
+.zh .title {font-size:1.82em; line-height:1.35}
+.byline {text-align:center; font-style:italic; font-size:.91em; margin-bottom:1.9em}
+.abstract {margin:0 0 1.5em; padding:.85em 0; font-size:.94em;
+           border-top:1px solid #414a50; border-bottom:1px solid #95a1a6}
+.heading,.subheading {font-weight:bold; text-align:left; line-height:1.32;
+                      font-size:1.22em; margin:1.25em 0 .54em; break-after:avoid}
+.subheading {font-size:1.06em; font-style:italic}
+.text + .text {text-indent:1.55em}
+.zh .text + .text {text-indent:2em}
+.equation {text-align:center; margin:.9em 0; font-family:"Cambria Math","STIX Two Math","Times New Roman",serif}
+.caption {font-size:.92em; line-height:1.4; margin:.65em 0 1.35em}
+small {display:block; margin-top:.35em; text-indent:0; color:var(--muted); font:13px/1.55 var(--sans)}
+del {color:var(--old); text-decoration:line-through; text-decoration-thickness:.085em; text-decoration-skip-ink:none}
+ins {color:var(--new); text-decoration:none}
+del + ins {margin-inline-start:.22em}
+.split,.source {display:none}
+body:has(#block:checked) .inline, body:has(#old:checked) :is(.added,ins,small),
+body:has(#new:checked) :is(.removed,del,small) {display:none}
+body:has(#block:checked) .split {display:block}
+.before,.after {display:block; padding:.23em .72em; border-inline-start:2px solid; text-indent:0}
+.before {background:#fdf5f4; border-color:#cf8d90}
+.after {background:#f3f7fd; border-color:#8daed3; margin-top:.18em}
+body:has(#block:checked) :is(.added,.removed,.changed) {text-indent:0; margin-block:.58em}
+body:has(#block:checked) :is(del,ins) {font-weight:600}
+body:has(#old:checked,#new:checked) :is(del,ins) {color:inherit; text-decoration:none; margin:0}
+body:has(#inline:checked) .source.inline, body:has(#block:checked) .source.block,
+body:has(#old:checked) .source.old, body:has(#new:checked) .source.new {display:block}
+.facsimile {width:100%; height:auto; display:block}
+.source .spread {align-items:start; margin-bottom:20px}
+body:has(#english:checked) .zh,body:has(#chinese:checked) .en {display:none}
+body:has(#english:checked,#chinese:checked) .spread {grid-template-columns:1fr}
+body:has(#english:checked,#chinese:checked) main {max-width:830px}
+/* 双语审读时让对应自然段从同一高度开始。单语版按原段落连续排。 */
+@supports (grid-template-rows:subgrid) {
+  @media screen and (min-width:901px) {
+    .reflow:has(#both:checked) .spread {grid-template-rows:repeat(var(--units),auto);row-gap:0}
+    .reflow:has(#both:checked) .paper {display:grid;grid-row:1/-1;grid-template-rows:subgrid}
+    .reflow:has(#both:checked) .unit {align-self:start}
+    .reflow:has(#both:checked) .abstract {align-self:stretch}
+    .reflow:has(#both:checked) .zh .heading {margin-top:1.4em}
+  }
 }
-@media screen and (max-width:740px) {
-  body {font-size:15px}
-  main {margin:0; padding:18px}
-  .meta span {width:100%}
-  nav label {padding:6px 8px}
-  thead, colgroup {display:none}
-  table, tbody, tr, td, th {display:block}
-  tr {border-top:1px solid var(--rule); padding:.7em 0}
-  th, td, .heading th, .heading td, td + td {padding:.2em .4em; border:none}
-  tbody th {color:var(--accent)}
+@media screen and (max-width:900px) {
+  nav strong {display:none}
+  nav {justify-content:center; gap:6px; padding:8px}
+  label {padding:5px 9px}
+  main {margin:12px auto; max-width:730px}
+  .spread {grid-template-columns:1fr; gap:12px}
+  .blank {display:none}
+  .paper {padding:clamp(20px,6vw,48px)}
+  .paper.en {font-size:18px}
+  .paper.zh {font-size:16px}
+  .title {font-size:1.52em}
 }
 @page {
-  size:A4 landscape; margin:13mm 15mm 15mm;
-  @bottom-right {content:counter(page) " / " counter(pages); font:9pt sans-serif; color:#495f65}
+  size:A4 landscape; margin:13mm 13mm 16mm;
+  @bottom-center {content:counter(page) " / " counter(pages); font:9pt sans-serif; color:#51616c}
 }
 @media print {
-  body {background:white; font-size:11pt; print-color-adjust:exact; -webkit-print-color-adjust:exact}
-  main {padding:0; margin:0; max-width:none; border:none}
-  nav {display:none}
-  header {break-inside:avoid; break-after:avoid}
-  h1 {font-size:17pt}
-  .meta {margin-bottom:1em}
-  tr {break-inside:avoid}
-  td {font-size:12.3pt; padding:.69em .82em; line-height:1.50}
-  td[lang="zh-Hans"] {font-size:10.7pt; line-height:1.73; padding-top:.81em}
-  tbody th {padding-top:1.14em}
-  .heading td {font-size:11pt; padding-block:.48em}
+  body {background:white; print-color-adjust:exact; -webkit-print-color-adjust:exact}
+  main, body:has(#english:checked,#chinese:checked) main {margin:0; width:100%; max-width:none}
+  header,footer {display:none}
+  .spread {gap:15mm}
+  .paginated {display:block}
+  .print-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15mm;break-inside:avoid}
+  .print-pair:has(.heading,.subheading) {break-after:avoid}
+  .continuation .text {text-indent:1.55em}
+  .zh.continuation .text {text-indent:2em}
+  .paper {padding:0; box-shadow:none}
+  .paper.en {font-size:11.5pt; line-height:1.42}
+  .paper.zh {font-size:10.3pt; line-height:1.59}
+  .title,.zh .title {font-size:17pt}
+  .paper .byline {margin-bottom:1.15em}
+  .paper .abstract {margin-bottom:.4em}
+  .paper .unit:is(.heading,.subheading), .reflow:has(#both:checked) .paper.zh .heading {margin-block:.85em .35em}
+  .paper .unit.equation {margin-block:.55em}
+  .paper.en {line-height:1.37}
+  .paper.zh {line-height:1.52}
+  .unit {orphans:2; widows:2}
+  .split,.equation,.caption {break-inside:avoid}
+  .source .spread {margin:0; break-after:page}
+  .facsimile {box-shadow:none; max-height:179mm; object-fit:contain}
 }

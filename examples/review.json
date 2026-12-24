@@ -3,57 +3,77 @@
   "title": "Leaf temperature after rainfall · 雨后叶温",
   "before": "Draft 1",
   "after": "Draft 2",
-  "translation": "示例译文 · 数据为虚构",
+  "translation": "示例译文，文字与数据均为虚构",
   "rows": [
     {
-      "label": "§ 2",
-      "kind": "heading",
-      "en": ["Measurements", "Field measurements"],
-      "zh": ["测量方法", "野外测量方法"]
+      "kind": "title", "label": "Title",
+      "en": ["Leaf temperature after rainfall", "Leaf temperature after rainfall"],
+      "zh": ["雨后叶温", "雨后叶温"]
     },
     {
-      "label": "2.1",
-      "en": ["We measured leaf temperature at six sites every 30 minutes.", "We measured leaf temperature at six shaded sites every 15 minutes."],
-      "zh": ["我们每隔 30 分钟测量六个地点的叶温。", "我们每隔 15 分钟测量六个遮阴地点的叶温。"]
+      "kind": "byline", "label": "Byline",
+      "en": ["Illustrative manuscript · Synthetic data", "Illustrative manuscript · Synthetic data"],
+      "zh": ["示例论文　虚构数据", "示例论文　虚构数据"]
     },
     {
-      "label": "2.2",
-      "en": ["The same sensors recorded air temperature throughout the study.", "The same sensors recorded air temperature throughout the study."],
-      "zh": ["整个研究期间，均由同一批传感器记录气温。", "整个研究期间，均由同一批传感器记录气温。"]
+      "kind": "abstract", "label": "Abstract",
+      "en": ["Abstract. We recorded leaf temperature before and after a summer shower at six sites. Leaves cooled at all six sites, with the largest change in the first hour.", "Abstract. We recorded leaf temperature before and after a summer shower at six sites. Leaves cooled at five sites, with the largest change in the first hour."],
+      "zh": ["摘要　我们在六个地点记录了夏季一场阵雨前后的叶温。六个地点的叶温均有下降，降幅最大的是降雨后的第一个小时。", "摘要　我们在六个地点记录了夏季一场阵雨前后的叶温。五个地点的叶温出现下降，降幅最大的是降雨后的第一个小时。"]
     },
     {
-      "label": "2.3",
-      "kind": "equation",
-      "en": ["ΔT(t) = T(t) − T(−30 min)", "ΔT(t) = T(t) − T(−15 min)"],
-      "zh": ["ΔT(t) = T(t) − T(−30 min)", "ΔT(t) = T(t) − T(−15 min)"]
+      "kind": "heading", "label": "§ 1",
+      "en": ["1. Introduction", "1. Introduction"],
+      "zh": ["1. 引言", "1. 引言"]
     },
     {
-      "label": "§ 3",
-      "kind": "heading",
-      "en": ["Results", "Results"],
-      "zh": ["结果", "结果"]
+      "label": "§ 1 ¶1",
+      "en": ["Leaves in the same canopy can differ in temperature even when they are close together. Here we ask whether the change in leaf temperature after a single shower was similar across sites.", "Leaves in the same canopy can differ in temperature even when they are close together. Here we ask whether the change in leaf temperature after a single shower was similar across sites."],
+      "zh": ["即使相距很近，同一树冠内的叶片也可能具有不同的温度。我们关注的是，一场阵雨过后，不同地点的叶温变化是否相近。", "即使相距很近，同一树冠内的叶片也可能具有不同的温度。我们关注的是，一场阵雨过后，不同地点的叶温变化是否相近。"]
     },
     {
-      "label": "3.1",
-      "whole": true,
-      "en": ["Rainfall reduced leaf temperature by 2.4 °C at all sites.", "After rainfall, mean leaf temperature fell by 2.1 °C at five sites."],
-      "zh": ["降雨使所有地点的叶温降低了 2.4 °C。", "降雨后，五个地点的平均叶温下降了 2.1 °C。"]
+      "kind": "heading", "label": "§ 2",
+      "en": ["2. Measurements", "2. Field measurements"],
+      "zh": ["2. 测量方法", "2. 野外测量方法"]
     },
     {
-      "label": "3.2",
+      "label": "§ 2 ¶1",
+      "en": ["We measured leaf temperature at six sites every 30 minutes. At each site, a sensor was attached to the underside of a mature leaf.", "We measured leaf temperature at six shaded sites every 15 minutes. At each site, a sensor was attached to the underside of a mature leaf."],
+      "zh": ["我们每隔 30 分钟测量六个地点的叶温。每个地点选取一片成熟叶片，将传感器固定在叶片背面。", "我们每隔 15 分钟测量六个遮阴地点的叶温。每个地点选取一片成熟叶片，将传感器固定在叶片背面。"]
+    },
+    {
+      "label": "§ 2 ¶2",
+      "en": ["We set the onset of rainfall to t = 0 and defined the temperature change relative to the last reading before the rain.", "We set the onset of rainfall to t = 0 and defined the temperature change relative to the last reading before the rain."],
+      "zh": ["以降雨开始时刻为 t = 0，用降雨前最后一次测得的叶温作为基准，计算叶温变化量。", "以降雨开始时刻为 t = 0，用降雨前最后一次测得的叶温作为基准，计算叶温变化量。"]
+    },
+    {
+      "label": "Eq. 1", "kind": "equation",
+      "en": ["ΔT(t) = T(t) − T(−30 min).", "ΔT(t) = T(t) − T(−15 min)."],
+      "zh": ["ΔT(t) = T(t) − T(−30 min).", "ΔT(t) = T(t) − T(−15 min)."]
+    },
+    {
+      "kind": "heading", "label": "§ 3",
+      "en": ["3. Results", "3. Results"],
+      "zh": ["3. 结果", "3. 结果"]
+    },
+    {
+      "label": "§ 3 ¶1",
+      "en": ["In the first hour, mean leaf temperature fell by 2.4 °C across all six sites.", "In the first hour, mean leaf temperature fell by 2.1 °C across five sites."],
+      "zh": ["在第一个小时内，全部六个地点的平均叶温下降了 2.4 °C。", "在第一个小时内，五个地点的平均叶温下降了 2.1 °C。"]
+    },
+    {
+      "label": "§ 3 ¶2",
       "en": ["", "At the sixth site, leaf temperature changed by less than 0.2 °C."],
       "zh": ["", "第六个地点的叶温变化小于 0.2 °C。"]
     },
     {
-      "label": "3.3",
+      "label": "§ 3 ¶3",
       "en": ["The cooling persisted overnight.", ""],
       "zh": ["降温持续了一整夜。", ""]
     },
     {
-      "label": "Fig. 1",
-      "kind": "caption",
-      "en": ["Leaf temperature after rainfall.", "Change in leaf temperature since the last reading before rainfall."],
-      "zh": ["雨后叶温。", "相对于降雨前最后一次读数的叶温变化。"]
+      "label": "§ 3 ¶4",
+      "en": ["These observations describe a single rainfall event. Additional observations would be needed to compare seasons.", "These observations describe a single rainfall event. Additional observations would be needed to compare seasons."],
+      "zh": ["本次观测只覆盖一场降雨。比较不同季节的叶温变化还需要更多观测。", "本次观测只覆盖一场降雨。比较不同季节的叶温变化还需要更多观测。"]
     }
   ]
 }

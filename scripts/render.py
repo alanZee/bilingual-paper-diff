@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""从对齐的英汉稿件生成修订审阅稿。HTML 仅用标准库，PDF 调用本机浏览器。"""
+"""保留正文上下文的双语审阅稿。默认离线 HTML，PDF 可选。"""
 import argparse
+import base64
+import hashlib
 import difflib
 import html
 import json
@@ -53,6 +55,25 @@ def fields(obj, allowed):
         raise ValueError("未知字段 " + ", ".join(sorted(extra)))
 
 
+def passage(old, new, whole=False):
+    """一份差分供两种标记共用。原稿和清稿沿用行内版本的原始文本。"""
+    if old == new:
+        return esc(old)
+    changes = diff(old, new, whole)
+    if not old or not new:
+        return changes
+    # 文字在 diff 中已经转义，只有函数产生的 ins/del 是实际标签。
+    before = re.sub(r"<ins>.*?</ins>", "", changes, flags=re.S)
+    after = re.sub(r"<del>.*?</del>", "", changes, flags=re.S)
+    return (f'<span class="inline">{changes}</span>'
+            f'<span class="split"><span class="before">{before}</span>'
+            f'<span class="after">{after}</span></span>')
+
+
+TAGS = {"title": "h1", "heading": "h2", "subheading": "h3", "text": "p",
+        "abstract": "p", "caption": "p", "equation": "div", "byline": "p"}
+
+
 def row_markup(row, seen):
     fields(row, "label en zh kind whole note")
     label = required(row, "label")
@@ -60,7 +81,7 @@ def row_markup(row, seen):
         raise ValueError("段落定位重复")
     seen.add(label)
     kind = row.get("kind", "text")
-    if kind not in ("text", "caption", "heading", "equation"):
+    if not isinstance(kind, str) or kind not in TAGS:
         raise ValueError("未知 kind")
     whole = row.get("whole", False)
     if not isinstance(whole, bool):
@@ -75,20 +96,20 @@ def row_markup(row, seen):
     if not any(en) or list(map(bool, en)) != list(map(bool, zh)):
         raise ValueError("英汉缺文或增删方向不一致")
     note = required(row, "note") if "note" in row else ""
-    state = "added" if not en[0] else "removed" if not en[1] else (
-        "same" if en[0] == en[1] and zh[0] == zh[1] and not note else "changed"
-    )
-    layout = " block" if whole or kind == "equation" else ""
-    columns = []
-    for lang, pair in (("en", en), ("zh-Hans", zh)):
-        text = diff(*pair, whole=whole or kind == "equation")
-        hint = f"<small>{note}</small>" if note and lang == "zh-Hans" else ""
-        columns.append(f'<td lang="{lang}"><div>{text}</div>{hint}</td>')
-    return f'<tr class="{kind} {state}{layout}"><th scope="row">{label}</th>{"".join(columns)}</tr>'
+    result = {}
+    for lang, (old, new) in (("en", en), ("zh", zh)):
+        state = "added" if not old else "removed" if not new else (
+            "same" if old == new and not note else "changed")
+        text = passage(old, new, whole=whole)
+        hint = f"<small>{note}</small>" if note and lang == "zh" else ""
+        tag = TAGS[kind]
+        result[lang] = (f'<{tag} class="unit {kind} {state}" data-key="{len(seen)}" '
+                        f'title="{label}">{text}{hint}</{tag}>')
+    return result
 
 
-def document(data):
-    fields(data, "version title before after translation rows")
+def metadata(data, source):
+    fields(data, "version title before after translation " + source)
     if type(data.get("version")) is not int or data["version"] != 1:
         raise ValueError("需要 version 1")
     title, before, after, translation = (
@@ -96,6 +117,56 @@ def document(data):
     )
     if before == after:
         raise ValueError("请区分两个版本的名称")
+    return title, before, after, translation
+
+
+def buttons(group, options, selected):
+    return "".join(
+        f'<input type="radio" name="{group}" id="{key}"'
+        + (" checked" if key == selected else "")
+        + f'><label for="{key}">{name}</label>' for key, name in options
+    )
+
+
+def shell(data, body, view, modes, native=False):
+    title, before, after, translation = metadata(data, "pages" if native else "rows")
+    names = {"old": "原稿", "inline": "行内修订", "block": "分块对照", "new": "修订后"}
+    views = buttons("view", [(k, name) for k, name in names.items() if k in modes], view)
+    languages = buttons("lang", [("both", "双语"), ("english", "EN"), ("chinese", "中文")], "both")
+    style = Path(__file__).with_name("review.css").read_text(encoding="utf-8")
+    script = Path(__file__).with_name("review.js").read_text(encoding="utf-8")
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    layout = "原版页面" if native else "正文重排"
+    nav = "页" if native else "处改动"
+    return f"""<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} · 修订审阅稿</title>
+<style>{style}</style>
+</head>
+<body class="{'native' if native else 'reflow'}">
+<header>
+<nav aria-label="审阅选项">
+  <strong>{before} <span>→</span> {after}</strong>
+  <div class="group" role="group" aria-label="稿件视图">{views}</div>
+  <div class="group" role="group" aria-label="语言">{languages}</div>
+  <div class="jump"><button id="prev" aria-label="上一{nav}" title="上一{nav}">↑</button>
+  <button id="next" aria-label="下一{nav}" title="下一{nav}">↓</button></div>
+</nav>
+</header>
+<main>{body}</main>
+<footer>{layout}　·　中文来源　{translation}</footer>
+<script>{script}</script>
+</body>
+</html>
+"""
+
+
+def document(data, view="inline"):
+    title = metadata(data, "rows")[0]
     rows = data.get("rows")
     if not isinstance(rows, list) or not rows:
         raise ValueError("缺少 rows 或列表为空")
@@ -104,41 +175,18 @@ def document(data):
         try:
             markup.append(row_markup(row, seen))
         except ValueError as e:
-            raise ValueError(f"第 {i} 行 · {e}") from e
-    style = Path(__file__).with_name("review.css").read_text(encoding="utf-8")
-    return f"""<!doctype html>
-<html lang="zh-Hans">
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title} · 修订审阅稿</title>
-<style>{style}</style>
-</head>
-<body>
-<main>
-<header>
-  <div class="mast"><strong>修订审阅稿 <span lang="en">REVISION PROOF</span></strong>
-    <div class="key"><del>删除</del><ins>新增</ins>保留</div>
-  </div>
-  <h1>{title}</h1>
-  <div class="meta"><b>{before}</b> → <b>{after}</b><span>中文来源　{translation}</span></div>
-</header>
-<nav aria-label="阅读选项">
-  <input id="diff" type="radio" name="view" checked><label for="diff">修订标记</label>
-  <input id="old" type="radio" name="view"><label for="old">原稿</label>
-  <input id="new" type="radio" name="view"><label for="new">修订后</label>
-  <input id="only" type="checkbox"><label for="only">仅看改动</label>
-</nav>
-<table aria-label="英汉逐段对照">
-<colgroup><col class="index"><col><col></colgroup>
-<thead><tr><th scope="col">位置</th><th scope="col" lang="en">English</th><th scope="col">中文</th></tr></thead>
-<tbody>{"".join(markup)}</tbody>
-</table>
-</main>
-</body>
-</html>
-"""
+            raise ValueError(f"第 {i} 项 · {e}") from e
+    if not any(row.get("kind") == "title" for row in rows):
+        # 兼容旧输入，标题可写成“英文 · 中文”。
+        parts = title.split(" · ", 1)
+        markup.insert(0, {lang: f'<h1 class="unit title same">{text}</h1>'
+                          for lang, text in (("en", parts[0]), ("zh", parts[-1]))})
+    papers = []
+    for lang in ("en", "zh"):
+        content = "".join(item[lang] for item in markup)
+        papers.append(f'<article lang="{lang}" class="paper {lang}">{content}</article>')
+    return shell(data, f'<div class="spread" style="--units:{len(markup)}">' + "".join(papers) + '</div>',
+                 view, ("old", "inline", "block", "new"))
 
 
 def browser(explicit):
@@ -192,22 +240,31 @@ def unique_keys(items):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("input", type=Path, help="对齐的 UTF-8 JSON")
+    parser.add_argument("input", type=Path, help="双语文稿或原版页面清单，UTF-8 JSON")
     parser.add_argument("--out", required=True, help="输出路径前缀，不带扩展名")
-    parser.add_argument("--format", choices=("pdf", "html", "both"), default="pdf")
+    parser.add_argument("--format", choices=("pdf", "html", "both"), default="html")
+    parser.add_argument("--view", choices=("inline", "block"), default="inline",
+                        help="HTML 初始视图与导出 PDF 使用的修订方式")
     parser.add_argument("--browser", help="Chrome、Chromium 或 Edge 的可执行文件路径")
     args = parser.parse_args()
     try:
-        page = document(json.loads(args.input.read_text(encoding="utf-8-sig"),
-                                   object_pairs_hook=unique_keys))
+        data = json.loads(args.input.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
         formats = ("html", "pdf") if args.format == "both" else (args.format,)
         targets = {ext: Path(f"{args.out}.{ext}") for ext in formats}
         for target in targets.values():
             if target.exists() or target.is_symlink():
                 raise ValueError(f"{target} 已存在，请更换输出前缀")
-        content = {"html": page.encode("utf-8")}
-        if "pdf" in formats:
-            content["pdf"] = pdf_bytes(page, args.browser)
+        content = {}
+        if isinstance(data, dict) and "pages" in data:
+            from pages import native
+            metadata(data, "pages")
+            content = native(data, args.input.parent, args.view, formats, shell)
+        else:
+            page = document(data, args.view)
+            if "html" in formats:
+                content["html"] = page.encode("utf-8")
+            if "pdf" in formats:
+                content["pdf"] = pdf_bytes(page, args.browser)
         for ext, target in targets.items():
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("xb") as f:

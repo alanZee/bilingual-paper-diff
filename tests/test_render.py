@@ -69,16 +69,37 @@ class RenderTests(unittest.TestCase):
         bad = '</style><img src="https://example.invalid/"><script>'
         self.doc["rows"][0].update(label=bad, note=bad, en=[bad, bad])
         html = render.document(dict(self.doc, title=bad))
-        self.assertNotIn("<img", html)
-        self.assertNotIn("<script", html)
+        self.assertNotIn('src="https://example.invalid/', html)
+        self.assertNotIn(bad, html)
         self.assertIn("&lt;script&gt;", html)
         self.assertIn("Content-Security-Policy", html)
+
+    def test_article_and_views(self):
+        page = render.document(self.doc)
+        self.assertNotIn("<table", page)
+        self.assertNotIn("仅看改动", page)
+        self.assertEqual(page.count("<article "), 2)
+        self.assertIn("<h1", page)
+        self.assertIn("行内修订", page)
+        self.assertIn("分块对照", page)
+        self.assertIn('id="inline" checked', page)
+        self.assertIn('id="block" checked', render.document(self.doc, "block"))
+        self.assertNotIn("2.1</th>", page)
+
+    def test_split_marks_only_changed_words(self):
+        old, new = "Samples from five sites.", "Samples from six sites."
+        proof = render.passage(old, new)
+        self.assertIn("Samples from <del>five</del><ins>six</ins> sites.", proof)
+        self.assertIn("Samples from <del>five</del> sites.", proof)
+        self.assertIn("Samples from <ins>six</ins> sites.", proof)
+        self.assertEqual(render.passage(old, old).count(old), 1)
+        self.assertNotIn("<del>", render.passage("", new))
+        self.assertNotIn("<ins>", render.passage(old, ""))
 
     def test_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "proof"
-            cmd = [sys.executable, render.__file__, str(self.sample), "--out", str(path),
-                   "--format", "html"]
+            cmd = [sys.executable, render.__file__, str(self.sample), "--out", str(path)]
             subprocess.run(cmd, check=True, capture_output=True)
             saved = path.with_suffix(".html")
             self.assertEqual(saved.read_text(encoding="utf-8"), render.document(self.doc))

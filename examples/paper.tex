@@ -1,0 +1,70 @@
+% Synthetic manuscript. 0 = original, 1 = inline, 2 = blocks, 3 = revised.
+\documentclass[11pt]{article}
+\usepackage[paperwidth=172mm,paperheight=252mm,margin=18mm,footskip=10mm]{geometry}
+\usepackage{fontspec,xeCJK,xeCJKfntef,xcolor,amsmath,booktabs}
+\setmainfont[BoldFont=texgyretermes-bold.otf,ItalicFont=texgyretermes-italic.otf]{texgyretermes-regular.otf}
+\setCJKmainfont[BoldFont=FandolSong-Bold.otf]{FandolSong-Regular.otf}
+\providecommand{\mode}{1}
+\newcommand{\lang}[2]{\ifdefined\zh #2\else #1\fi}
+\newcommand{\deleted}[1]{{\color[HTML]{B51F2B}\CJKsout{#1}}}
+\newcommand{\added}[1]{{\color[HTML]{15559D}#1}}
+\newcommand{\edit}[2]{\ifcase\mode\relax #1\or
+  \deleted{#1}\hspace{.25em}\added{#2}\or
+  \ifdefined\firstpass\deleted{#1}\else\added{#2}\fi\or #2\fi}
+\newcommand{\changed}[1]{\par\noindent
+  \ifnum\mode=2 {\def\firstpass{}#1\par}\nobreak\smallskip\noindent #1\par
+  \else #1\par\fi}
+\ifdefined\zh
+  \renewcommand{\baselinestretch}{1.18}
+\else
+  \renewcommand{\baselinestretch}{1.10}
+\fi
+\begin{document}
+\begin{center}
+  {\LARGE\bfseries \lang{Leaf temperature after rainfall}{雨后叶温}\par}
+  \vspace{5pt}
+  \lang{\textit{Illustrative manuscript with synthetic data}}{示例论文　虚构数据}
+\end{center}
+\hrule\medskip
+{\small
+\changed{\lang{\textbf{Abstract.} We recorded leaf temperature at six sites before and after a summer shower. Leaves cooled at \edit{all six}{five} sites in the first hour.}%
+{\textbf{摘要}\quad 我们在六个地点记录了阵雨前后的叶温。雨后一小时内，\edit{六}{五}个地点的叶温下降。}}}
+\medskip\hrule
+\section{\lang{Introduction}{引言}}
+\lang{Leaves in the same canopy can differ in temperature even when they are close together. Here we ask whether the change in leaf temperature after a single shower was similar across sites.}%
+{即使相距很近，同一树冠内的叶片也可能具有不同的温度。我们关注的是，一场阵雨过后，不同地点的叶温变化是否相近。}
+\section{\lang{Field measurements}{野外测量}}
+\changed{\lang{We measured leaf temperature at six sites every \edit{30}{15} minutes. At each site, a sensor was attached to the underside of a mature leaf.}%
+{我们每隔 \edit{30}{15} 分钟测量六个地点的叶温。每个地点选取一片成熟叶片，将传感器固定在叶片背面。}}
+\lang{We set the onset of rainfall to $t=0$ and measured the temperature change relative to the last reading before the rain.}%
+{以降雨开始时刻为 $t=0$，用降雨前最后一次测得的叶温作为基准，计算叶温变化量。}
+\begin{equation}
+  \Delta T(t) = T(t) - T(-\Delta t).
+\end{equation}
+\noindent
+\lang{Here $\Delta t$ is the sampling interval. Table~1 lists the observation times.}%
+{其中，$\Delta t$ 为采样间隔。表~1 列出了观测时刻。}
+\begin{center}\small
+\lang{Table 1.\quad Temperature readings relative to the onset of rainfall.}%
+{表 1\quad 相对于降雨开始时刻的叶温观测时刻。}\par\smallskip
+\begin{tabular}{@{}lc@{}}
+\toprule
+\lang{Reading}{观测} & \lang{Time}{时刻} ($t$)\\\midrule
+\lang{Reference}{基准} & $-\Delta t$\\
+\lang{First hour}{第一小时末} & $60\,\mathrm{min}$\\\bottomrule
+\end{tabular}
+\end{center}
+\section{\lang{Results}{结果}}
+\changed{\lang{In the first hour, mean leaf temperature fell by \edit{2.4}{2.1}~$^\circ$C across \edit{all six}{five} sites.}%
+{在第一个小时内，\edit{全部六}{五}个地点的平均叶温下降了 \edit{2.4}{2.1}~$^\circ$C。}}
+\ifnum\mode<3
+  \ifnum\mode=0 \lang{The cooling persisted overnight.}{降温持续了一整夜。}%
+  \else \deleted{\lang{The cooling persisted overnight.}{降温持续了一整夜。}}\fi
+  \ifnum\mode=2 \par\noindent\else\lang{\space}{}\fi
+\fi
+\ifnum\mode>0
+  \ifnum\mode=3 \lang{The sixth site showed little change.}{第六个地点的叶温变化很小。}%
+  \else \added{\lang{The sixth site showed little change.}{第六个地点的叶温变化很小。}}\fi
+\fi
+\lang{\space These observations describe a single rainfall event. Additional observations would be needed to compare seasons.}{本次观测只覆盖一场降雨。比较不同季节的叶温变化还需要更多观测。}
+\end{document}
