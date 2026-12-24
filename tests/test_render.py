@@ -80,6 +80,8 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("仅看改动", page)
         self.assertEqual(page.count("<article "), 2)
         self.assertIn("<h1", page)
+        jump = page.split('<div class="jump">', 1)[1].split("</div>", 1)[0]
+        self.assertRegex(jump, r'(?s)id="prev".*<output id="position".*id="next"')
         self.assertIn("行内修订", page)
         self.assertIn("分块对照", page)
         self.assertIn('id="inline" checked', page)

@@ -11,6 +11,11 @@ nav {max-width:1500px; margin:auto; display:flex; align-items:center; justify-co
      flex-wrap:wrap; gap:8px 16px; padding:12px 2.4vw; color:#20363f}
 nav strong {flex:1; overflow-wrap:anywhere; font-size:14px; font-weight:600}
 nav strong span {color:#7c898e; padding:0 .45em}
+.jump {display:flex;align-items:center;gap:8px}
+#position {font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+@media screen {
+  main [data-edit].current {outline:1px solid var(--accent);outline-offset:1px}
+}
 .group {display:flex; gap:2px; padding:3px; background:#edf1f3; border-radius:8px}
 input {position:absolute; opacity:0; width:1px; height:1px}
 label,button {color:#374b55; font:500 13px/1.55 var(--sans); padding:5px 13px;

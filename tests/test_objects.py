@@ -1,0 +1,84 @@
+"""Synthetic revisions of a same-name image, a table, and an equation."""
+import re
+import json
+import shutil
+import sys
+from pathlib import Path
+from importlib.util import find_spec
+import unittest
+import subprocess
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
+import manuscript
+
+DOC = r"""\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+\section{Results}
+A temperature of 30 degrees.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=2cm]{point.png}
+\caption{Sample}\label{fig:sample}
+\end{figure}
+\begin{table}[ht]
+\centering
+\caption{First result}
+\begin{tabular}{lr}
+Day & 32\\
+\end{tabular}
+\end{table}
+\begin{equation}
+a = 4
+\end{equation}
+\end{document}
+"""
+
+
+class ObjectTests(unittest.TestCase):
+    @unittest.skipUnless(all(shutil.which(p) for p in ("pdflatex","latexmk","latexdiff"))
+                         and find_spec("PIL") and find_spec("pypdfium2"), "Optional TeX workflow")
+    def test_three_versions(self):
+        from PIL import Image
+        import base64
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            subprocess.run(["git","init","-q"], cwd=d, check=True)
+            def invoke(verb, *args):
+                command = [sys.executable, manuscript.__file__, verb, "main.tex", "--session", "local", *args]
+                subprocess.run(command,cwd=d,check=True,stdout=subprocess.DEVNULL)
+            entry = path/"main.tex"
+            entry.write_text(DOC)
+            Image.new("RGB",(20,20),"#703399").save(path/"point.png")
+            invoke("start")
+            entry.write_text(DOC.replace("30","20").replace("32","42").replace("= 4","= 9"))
+            Image.new("RGB",(20,20),"#00bcdb").save(path/"point.png")
+            invoke("build","--compile","pdflatex")
+            page=(path/"local"/"review.html").read_text()
+            parts=re.findall(r'<section data-proof="(\w+)">(.*?)</section>',page,re.S)
+            self.assertEqual([k for k,_ in parts],["old","diff","new"])
+            for name,body in parts:
+                text=re.sub('<[^>]+>','',body)
+                for digits,color,current in (("32",(112,51,153),"old"),("42",(0,188,219),"new")):
+                    expected=name in (current,"diff")
+                    self.assertEqual(digits in text,expected)
+                    pics=re.findall(r'base64,([^"]+)',body)
+                    self.assertEqual(any(color in {rgb for _,rgb in Image.open(io.BytesIO(base64.b64decode(p))).convert("RGB").getcolors(1000000)} for p in pics),expected)
+                for num,current in (("4","old"),("9","new")):
+                    self.assertEqual("a="+num in text.replace(" ",""),name in (current,"diff"))
+            self.assertTrue('class="graphic-preview"' in page)
+            info=json.loads(re.search(r'id="settings">(.*?)</script>',page,re.S)[1])
+            approvals={k:dict(at=1,yes=True) for k in re.findall('data-edit="([^"]+)"',page)}
+            state=path/"local"/"record.json"
+            state.write_text(json.dumps(dict(version=1,project=info["project"],approvals=approvals)))
+            invoke("build","--compile","pdflatex","--state",state)
+            updated=(path/"local"/"review.html").read_text()
+            body=re.search(r'<section data-proof="diff">(.*?)</section>',updated,re.S)[1]
+            visible=re.sub('<[^>]+>','',body)
+            self.assertNotIn("Original",visible)
+            self.assertNotIn("30",visible)
+            self.assertIn("42",visible)
+            self.assertEqual(set(p.name for p in path.iterdir()),{".git","local","main.tex","point.png"})

@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 
-DRAFT = r"""\documentclass[11pt]{article}
+DRAFT = r"""\documentclass[11pt]{article}\usepackage{graphicx}
 \usepackage[margin=25mm]{geometry}
 \title{Leaf temperature after rainfall}
 % 中文：雨后叶温
@@ -36,6 +36,7 @@ We used the last reading before the rain as the reference temperature.
 % 中文：以降雨前最后一次测得的叶温作为参考温度。
 
 \input{results}
+\input{sampling}
 \end{document}
 """
 RESULTS = r"""\section*{3. Results}
@@ -55,6 +56,63 @@ The observations cover a single rainfall event. Additional observations would be
 """
 
 
+SAMPLING = r"""\clearpage
+\section*{Sampling and temperature change}
+% 中文：采样与温度变化
+
+Rainfall began at time zero. The last reading before the shower defines the reference temperature.
+% 中文：以降雨开始时刻为零时刻，降雨前最后一次读数为参考温度。
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.78\linewidth]{interval.pdf}
+\caption{Sampling times relative to the onset of rain.}
+% 中文：以降雨开始时刻为基准的采样时刻。
+\end{figure}
+
+\begin{equation}
+\Delta T(t) = T(t) - T(-30\,\mathrm{min}).
+\end{equation}
+
+\begin{table}[!ht]
+\centering
+\caption{Leaf temperature in the first hour.}
+% 中文：第一个小时的叶温变化。
+\begin{tabular}{lr}
+\hline
+Sites with cooling & 6 of 6 \\
+Mean decrease at those sites & 2.4 °C \\
+\hline
+\end{tabular}
+\end{table}
+"""
+
+
+def sampling(root, step):
+    """Use a fixed filename so the example exercises binary revisions too."""
+    text = SAMPLING
+    if step == 15:
+        text = text.replace("-30", "-15").replace("6 of 6", "5 of 6").replace("2.4", "2.1")
+    (root/"sampling.tex").write_text(text, encoding="utf-8")
+    points = "\n".join(
+        rf"\put({120+3*t},27){{\circle*{{5}}}}\put({120+3*t},14){{\makebox(0,0){{${t}$}}}}"
+        for t in range(-30,31,step))
+    graphic = r"""\documentclass[border=2pt]{standalone}
+\usepackage{xcolor}
+\begin{document}
+\begin{picture}(240,45)
+\color[RGB]{29,88,107}
+\put(20,27){\vector(1,0){201}}
+\put(120,39){\makebox(0,0){\sffamily Time from rainfall onset (min)}}
+""" + points + r"""
+\end{picture}
+\end{document}
+"""
+    (root/"interval.tex").write_text(graphic, encoding="utf-8")
+    subprocess.run(["pdflatex", "-no-shell-escape", "-interaction=nonstopmode",
+                    "-halt-on-error", "interval.tex"], cwd=root, check=True, stdout=subprocess.DEVNULL)
+
+
 def demo(out):
     script = Path(__file__).resolve().parents[1] / 'scripts' / 'manuscript.py'
     with TemporaryDirectory() as work:
@@ -68,6 +126,7 @@ def demo(out):
             subprocess.run([sys.executable, str(script), action, entry, "--session", root/"private",
                             *args], check=True, cwd=root)
 
+        sampling(root, 30)
         run("start")
         entry.write_text(DRAFT.replace("all six sites", "five sites").replace(
             "六个地点的叶温均有", "五个地点的叶温出现").replace("Measurements", "Field measurements")
@@ -78,6 +137,7 @@ def demo(out):
         new = new.replace(r"\section*{4.", "At the sixth site, leaf temperature changed by less than 0.2 °C.\n"
                           "% 中文：第六个地点的叶温变化小于 0.2 °C。\n\n"+r"\section*{4.")
         results.write_text(new, encoding="utf-8")
+        sampling(root, 15)
         run("build", "--compile", "pdflatex")
         out.parent.mkdir(parents=True, exist_ok=True)
         with out.open("xb") as f:

@@ -74,3 +74,25 @@ body.original-pages .jump {display:none}
   /* A hidden deletion still occupies the matching bilingual grid row. */
   body.reflow:has(#both:checked) .unit {grid-row:var(--line)}
 }
+
+#undoNotice {position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:5;white-space:nowrap;
+  padding:9px 12px 9px 18px;background:#18343c;color:white;border-radius:10px;box-shadow:0 4px 20px #14273330}
+#undoDelete {font-size:14px;margin-left:20px;padding:3px 12px;color:#174d5b}
+#recent {border-top:1px solid #d1dadd;padding-top:12px}
+@media print {#undoNotice {display:none}}
+
+nav .proofs,#typeset [data-proof],.original-pages .filter {display:none}
+.original-pages nav .proofs {display:flex}
+.original-pages:has(#proofOld:checked) [data-proof=old],
+.original-pages:has(#proofDiff:checked) [data-proof=diff],
+.original-pages:has(#proofNew:checked) [data-proof=new] {display:block}
+.graphic-pair,.graphic-pair :is(del,ins) {display:block;text-indent:0}
+.graphic-pair :is(del,ins) {padding:.5em;margin:.45em 0;font-size:.88em}
+.graphic-label {display:block;font:600 13px/1.6 var(--sans)}
+.graphic-preview {display:block;max-width:100%;max-height:65vh;margin:.45em auto;object-fit:contain}
+body:has(#inline:checked,#block:checked) .graphic-pair del {background:var(--old-block)}
+body:has(#inline:checked,#block:checked) .graphic-pair ins:not(.accepted) {background:var(--new-block)}
+body:has(#new:checked,#old:checked) .graphic-label,.graphic-pair .accepted .graphic-label {display:none}
+@media print {
+  .graphic-pair :is(del,ins){break-inside:avoid}
+}

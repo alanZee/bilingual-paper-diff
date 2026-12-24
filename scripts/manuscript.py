@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 
 import render
+import graphics
 
 
 def digest(value):
@@ -224,16 +225,19 @@ def align(old, new):
             yield from pair(old[i:j], new[k:m])
 
 
-def rows(base, now, entry, epoch):
+def rows(base, now, entry, epoch, assets, pairs):
     data, anchors, meta = [], [], []
     last = ""
     for old, new in align(parse(base, entry), parse(now, entry)):
         unit = new or old
+        images = [[files[name] for name in graphics.GRAPHIC.findall(u.en) if name in files]
+                  if u else [] for u, files in zip((old,new),assets)]
+        changed_image = images[0] != images[1] and any(images)
         if old and new and old.raw == new.raw and unit.role == "preamble":
             continue
-        if old and new and old.raw == new.raw and unit.role == "code" and not unit.zh:
+        if old and new and old.raw == new.raw and unit.role == "code" and not unit.zh and not changed_image:
             # 无变化的排版指令和普通注释在源文件中保留。
-            if unit.en.startswith(("\\hypersetup", "\\modulolinenumbers", "\\captionsetup", "\\date{}", "%", "\\usepackage", "\\documentclass", "\\newcommand",
+            if unit.en.startswith(("\\clearpage", "\\hypersetup", "\\modulolinenumbers", "\\captionsetup", "\\date{}", "%", "\\usepackage", "\\documentclass", "\\newcommand",
                                    "\\label", "\\begin", "\\end", "\\input", "\\include{",
                                    "\\setcounter", "\\renewcommand", "\\maketitle", "\\centering")):
                 continue
@@ -247,7 +251,14 @@ def rows(base, now, entry, epoch):
         anchor = [epoch, old.file, old.line, old.raw] if old else [epoch, unit.file, last, unit.raw]
         # 纯新增重复文本不能相互代批。
         key = digest(json.dumps(anchor, ensure_ascii=False))
-        data.append(dict(label=locator, kind=unit.kind, en=en, zh=zh))
+        row = dict(label=locator, kind=unit.kind, en=en, zh=zh)
+        if changed_image:
+            hashes = [[sha256(blob).hexdigest() for _,blob in side] for side in images]
+            key = digest(key+json.dumps(hashes))
+            row["pictures"] = [[graphics.preview(img) for img in side] for side in images]
+            row["whole"] = True
+        pairs.append((old,new))
+        data.append(row)
         anchors.append(key)
         meta.append(dict(file=unit.file, line=unit.line, role=unit.role))
     from collections import Counter
@@ -258,8 +269,49 @@ def rows(base, now, entry, epoch):
     return data, anchors, meta
 
 
-def generate(main, before, after, project, epoch, description, args):
-    entries, anchors, meta = rows(before, after, main.name, epoch)
+def approved_base(before, assets, rows, keys, pairs, approvals):
+    """只调整差异稿的对照文本。原稿和修订后稿始终使用各自的源文件。"""
+    sources = {name: text.splitlines(keepends=True) for name,text in before.items()}
+    images = dict(assets[0])
+    positions = {}
+    changes = {}
+    for row,key,(old,new) in zip(rows,keys,pairs):
+        name = (old or new).file
+        if old:
+            start = old.line-1
+            stop = start+len(old.raw.splitlines())
+            positions[name] = stop
+        else:
+            start = stop = positions.get(name,0)
+        a,b = row["en"]
+        if row.get("pictures"):
+            if render.graphic_id(key) not in approvals:
+                continue
+            for ref in graphics.GRAPHIC.findall(b):
+                if ref in assets[1]:
+                    images[ref] = assets[1][ref]
+            value = b
+        else:
+            value = render.diff(a,b,anchor=[key,"en"],approvals=approvals)
+        if value == a:
+            continue
+        if value == b:
+            raw = new.raw if new else ""
+        elif a in old.raw:
+            raw = old.raw.replace(a,value,1)
+        else:
+            raw = value
+        changes.setdefault(name,[]).append((start,stop,raw))
+    for name,items in changes.items():
+        lines=sources.setdefault(name,[])
+        for start,stop,raw in reversed(items):
+            lines[start:stop] = [raw + ("\n\n" if start==stop else "\n")] if raw else []
+    return {name:"".join(lines) for name,lines in sources.items()}, images
+
+
+def generate(main, before, after, project, epoch, description, args, assets):
+    pairs = []
+    entries, anchors, meta = rows(before, after, main.name, epoch, assets, pairs)
     title = next((r["en"][1] for r in entries if r["kind"] == "title" and r["en"][1]), main.name)
     translated = any(any(row["zh"]) for row in entries)
     data = dict(version=1, title=title, before=description, after="当前工作区",
@@ -270,13 +322,18 @@ def generate(main, before, after, project, epoch, description, args):
                 stamp=datetime.now().astimezone().isoformat(timespec="seconds"))
     if args.state:
         state = json.loads(args.state.read_text(encoding="utf-8"))
+        if not isinstance(state,dict) or state.get("version") != 1 or not isinstance(state.get("approvals",{}),dict):
+            raise ValueError("审阅记录格式错误")
         if state.get("project") != project:
             raise ValueError("审阅记录属于另一份手稿")
         info["state"] = state
     extra = ""
     if args.compile:
         from facsimile import compile_pages
-        extra = compile_pages(main, after, args.compile)
+        approvals = {k for k,v in info.get("state",{}).get("approvals",{}).items()
+                     if isinstance(v,dict) and v.get("yes") is True}
+        baseline = approved_base(before, assets, entries, anchors, pairs, approvals) if approvals else None
+        extra = compile_pages(main, before, after, assets, args.compile, baseline)
         info["facsimile"] = True
     return render.document(data, args.view, anchors, info, extra)
 
@@ -292,7 +349,7 @@ def main():
     parser.add_argument("--state", type=Path, help="浏览器导出的审阅记录")
     parser.add_argument("--view", choices=("inline", "block"), default="inline")
     parser.add_argument("--compile", choices=("pdflatex", "xelatex", "lualatex"),
-                        help="仅可信源稿。另用原模板在临时目录编译当前全文")
+                        help="仅可信源稿。用原模板编译原稿、差异稿与修订后稿")
     args = parser.parse_args()
     try:
         source = args.manuscript.resolve(strict=True)
@@ -302,7 +359,9 @@ def main():
         project = digest(str(source))
         session = args.session or Path.home()/".local"/"state"/"bilingual-paper-diff"/project
         file = session / "round.json"
+        prefix = git(source.parent, "rev-parse", "--show-prefix").strip()
         now = collect(source)
+        current = graphics.files_for(source, now, None, prefix)
         if args.action == "start":
             if args.base or args.out or args.compile or args.state:
                 raise ValueError("生成选项只用于 build")
@@ -314,13 +373,14 @@ def main():
             status = git(Path(root), "rev-parse", "--verify", "--quiet", "HEAD", codes=(0, 1)).strip()
             save(file, json.dumps(dict(project=project, epoch=secrets.token_hex(12),
                                        head=status, start=datetime.now().isoformat(timespec="seconds"),
-                                       sources=now), ensure_ascii=False))
+                                       sources=now, graphics=graphics.encode(current)), ensure_ascii=False))
             print("已记录本轮修改前的工作区", len(now), "个源文件")
             return
         if args.next:
             raise ValueError("--next 只能和 start 一起使用")
         if args.base:
             before = collect(source, args.base)
+            previous = graphics.files_for(source, before, args.base, prefix)
             epoch = digest(args.base + json.dumps(before, sort_keys=True))
             description = "暂存区" if args.base == "index" else "HEAD"
         else:
@@ -330,6 +390,9 @@ def main():
             if saved["project"] != project:
                 raise ValueError("当前轮次属于另一稿件")
             before, epoch, description = saved["sources"], saved["epoch"], "本轮修改前"
+            previous = graphics.decode(saved.get("graphics",{}),source.parent)
+            if "graphics" not in saved and any(graphics.GRAPHIC.search(s) for s in before.values()):
+                raise ValueError("旧起点未保存插图，无法核定图件。请指定含旧图的 Git 版本。")
         if args.compile and source.suffix.lower() != ".tex":
             raise ValueError("原排版仅支持 LaTeX 手稿")
         target = args.out or session / "review.html"
@@ -338,8 +401,12 @@ def main():
             target.exists() and marker not in target.read_text(encoding="utf-8")[:1024]
         ):
             raise ValueError("只能更新本稿生成的 HTML，请指定其他输出位置")
-        page = generate(source, before, now, project, epoch, description, args)
-        if now != collect(source) or (args.base and before != collect(source, args.base)):
+        page = generate(source, before, now, project, epoch, description, args, (previous,current))
+        if current != graphics.files_for(source, now, None, prefix):
+            raise ValueError("出稿期间插图发生变化，请重新生成")
+        if now != collect(source) or (args.base and (
+            before != collect(source, args.base) or previous != graphics.files_for(source, before, args.base, prefix)
+        )):
             raise ValueError("出稿期间手稿或基线发生变化，请重新生成")
         save(target, page.replace("<head>", "<head>\n<meta " + marker + ">", 1))
         print(target.resolve())

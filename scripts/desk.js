@@ -100,6 +100,11 @@
     one('#only').disabled=native;
     one('#edits').disabled=native;
     const page=view()==='pages';
+    if(page && persistent){
+      const pendingRebuild=Array.from(edits.keys()).some(id=>
+        approved(id)!==(config.state?.approvals?.[id]?.yes===true));
+      say(pendingRebuild?'原排版尚未同步本页的批准变动。请导出审阅记录后重新编译。':'原排版按生成时的版本显示');
+    }else if(status.textContent.startsWith('原排版'))say('');
     document.body.classList.toggle('original-pages',page);
     if(noneSelected())one('#createNote').classList.remove('ready');
     document.dispatchEvent(new Event('reviewupdate'));
@@ -129,9 +134,11 @@
     const entry=edits.get(id);
     if(!entry)return;
 
+    document.dispatchEvent(new CustomEvent('reviewfocus',{detail:id}));
     show('修订详情');
     const {unit,before,after}=entry;
     el('small',unit.title+' · '+(unit.closest('.zh')?'中文':'EN'));
+    if(unit.querySelector('.graphic-pair'))el('small','图件修订');
     if(before)el('del',before);
     if(after)el('ins',after);
     const yes=approved(id);
@@ -146,7 +153,10 @@
     show(done?'本稿已批准':'待审修订');
     button(done?'查看待审':'查看已批准',()=>listEdits(!done));
     let count=0;
-    for(const [id,e] of edits){
+    const ordered=[...edits];
+    if(matchMedia('(min-width:901px)').matches)
+      ordered.sort((a,b)=>a[1].unit.dataset.key-b[1].unit.dataset.key);
+    for(const [id,e] of ordered){
       if(approved(id)!==done)continue;
       count++;
       const b=button('',()=>{
@@ -180,7 +190,7 @@
     const quote=s.toString().trim();
     if(!quote)return;
     const pos=u.innerText.indexOf(quote);
-    savedSelection={quote,lang,view:view(),label:u.title||u.dataset.key||'',
+    savedSelection={quote,lang,view:view(),proof:one('input[name=proof]:checked')?.id,label:u.title||u.dataset.key||'',
       prefix:pos<0?'':u.innerText.slice(Math.max(pos-40,0),pos),
       suffix:pos<0?'':u.innerText.slice(pos+quote.length,pos+quote.length+40)};
     one('#createNote').classList.add('ready');
@@ -214,6 +224,8 @@
     if(filtered)setFilter(false);
     if(['block','inline','old','new','pages'].includes(a.view)&&one('#'+a.view))
       one('label[for='+a.view+']').click();
+    if(a.view==='pages'&&['proofOld','proofDiff','proofNew'].includes(a.proof)&&one('#'+a.proof))
+      one('label[for='+a.proof+']').click();
     if(one('#both'))one('label[for=both]').click();
     const blocks=many('.'+(a.lang==='zh'?'zh':'en')+' .unit, .page-text.'+(a.lang==='zh'?'zh':'en')).filter(visible);
     const matches=blocks.filter(x=>x.innerText.includes(a.quote));
@@ -237,6 +249,32 @@
     }
     const s=getSelection();s.removeAllRanges();s.addRange(range);
   }
+  // 已删批注仅留在本页内存。存储和导出只保留删除时间。
+  const removed=new Map(), toast=one('#undoNotice');
+  let timer, recentId;
+  function restore(id){
+    const item=removed.get(id);
+    if(!item)return;
+    if(id===recentId)toast.hidden=true;
+    removed.delete(id);
+    if(state.notes[id]?.deleted && state.notes[id].at===item.at){
+      state.notes[id]={...item.note,at:Math.max(Date.now(),item.at+1)};
+      save(); update();
+      if(persistent)say('已恢复批注');
+    }else say('这条批注已在其他位置更新');
+    if(one('#recent'))listNotes();
+  }
+  function removeNote(id){
+    const note=state.notes[id], at=Math.max(Date.now(),note.at+1);
+    removed.set(id,{note,at});
+    state.notes[id]={deleted:true,at};
+    save();update();listNotes();
+    recentId=id;
+    toast.hidden=false;
+    clearTimeout(timer);
+    timer=setTimeout(()=>{toast.hidden=true},10000);
+  }
+  one('#undoDelete').onclick=()=>restore(recentId);
   function listNotes(){
     show('批注');
     if(!notes().length)el('p','选中稿件中的文字，再点“添加批注”。');
@@ -246,10 +284,18 @@
       el('small',r.anchor.label,card);el('blockquote',r.anchor.quote,card);el('p',r.text,card);
       button('定位',()=>locate(r.anchor),'',card);
       button('修改',()=>editNote(id,r.anchor),'editNote'+suffix,card);
-      button('删除',()=>{
-        state.notes[id]={deleted:true,at:Date.now()};save();update();listNotes();
-      },'deleteNote'+suffix,card);
+      button('删除',()=>removeNote(id),'deleteNote'+suffix,card);
       suffix='-'+id;
+    }
+    if(removed.size){
+      const box=el('details','');box.id='recent';
+      el('summary','最近删除（'+removed.size+'）',box);
+      el('small','刷新或关闭页面后清空',box);
+      for(const [id,{note}] of [...removed].reverse()){
+        const card=el('section','',box);
+        el('blockquote',note.anchor.quote,card);el('p',note.text,card);
+        button('恢复',()=>restore(id),'',card);
+      }
     }
   }
   one('#notes').onclick=listNotes;
@@ -283,6 +329,7 @@
   document.addEventListener('keydown',ev=>{if(ev.key==='Escape')close()});
   document.addEventListener('change',ev=>{
     if(!ev.target.matches('input[type=radio]'))return;
+    if(ev.target.name==='proof')return;
     if(!['block','inline'].includes(view()))filtered=false;
     update();
   });

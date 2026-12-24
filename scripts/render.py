@@ -21,23 +21,31 @@ TOKEN = re.compile(
 esc = html.escape
 
 
-def diff(old, new, whole=False, anchor=None):
+def graphic_id(anchor):
+    return hashlib.sha256((anchor + "graphic").encode()).hexdigest()[:32]
+
+
+def diff(old, new, whole=False, anchor=None, approvals=None):
     """保留原文与修订文的所有字符。隐藏 ins 或 del 分别恢复两种版本。"""
     if old == new:
-        return esc(old)
+        return old if approvals is not None else esc(old)
     a, b = ([old], [new]) if whole else (TOKEN.findall(old), TOKEN.findall(new))
     matcher = difflib.SequenceMatcher(str.isspace, a, b, autojunk=False)
     result = []
     for tag, i, j, k, m in matcher.get_opcodes():
         left, right = esc("".join(a[i:j])), esc("".join(b[k:m]))
         if tag == "equal":
-            result.append(left)
+            result.append(html.unescape(left) if approvals is not None else left)
         else:
             attrs = ""
             if anchor:
                 # 同一原文位置的一对增删共用一个批准键，其他位置的相同措辞独立。
                 key = json.dumps([anchor, i, j, left, right], ensure_ascii=False)
-                attrs = ' data-edit="' + hashlib.sha256(key.encode()).hexdigest()[:32] + '"'
+                edit_id = hashlib.sha256(key.encode()).hexdigest()[:32]
+                if approvals is not None:
+                    result.append(html.unescape(right if edit_id in approvals else left))
+                    continue
+                attrs = ' data-edit="' + edit_id + '"'
             if left:
                 result.append(f"<del{attrs}>{left}</del>")
             if right:
@@ -80,7 +88,7 @@ TAGS = {"title": "h1", "heading": "h2", "subheading": "h3", "text": "p",
 
 
 def row_markup(row, seen, source=None):
-    fields(row, "label en zh kind whole note")
+    fields(row, "label en zh kind whole note pictures")
     label = required(row, "label")
     if label in seen:
         raise ValueError("段落定位重复")
@@ -107,6 +115,21 @@ def row_markup(row, seen, source=None):
             "same" if old == new and not note else "changed")
         anchor = source if source is not None else [label, old]
         text = passage(old, new, whole=whole, anchor=[anchor, lang])
+        if source is not None and lang == "en" and row.get("pictures"):
+            def picture(side, label, code):
+                if not code:
+                    return ""
+                imgs = "".join(f'<img class="graphic-preview" src="{esc(url)}" alt="{label}">' for url in side if url)
+                if not imgs or old!=new:
+                    imgs += esc(code)
+                return f'<span class="graphic-label">{label}</span>'+imgs
+            a,b = row["pictures"]
+            key = graphic_id(source)
+            left = f'<del data-edit="{key}">'+picture(a,"原图",old)+'</del>' if old else ""
+            right = f'<ins data-edit="{key}">'+picture(b,"修订图",new)+'</ins>' if new else ""
+            text = '<span class="graphic-pair">'+left+right+'</span>'
+            if old and new:
+                state = "changed"
         if not old and not new:
             state = 'same empty'
         elif not text.strip():
@@ -154,8 +177,11 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
     layout = "原版页面" if native else "正文重排"
     if info.get("git"):
         layout = "手稿源文"
+    proofs = ''
     if info.get("facsimile"):
         views += buttons("view", [("pages", "原排版")], view)
+        options = buttons("proof", [("proofOld","原稿"),("proofDiff","差异稿"),("proofNew","修订后稿")], "proofDiff")
+        proofs = '<div class="group proofs" role="group" aria-label="原排版版本">'+options+'</div>'
     if info.get('single'):
         languages = '<input type="radio" name="lang" id="english" checked>'
 
@@ -174,8 +200,9 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
 <nav aria-label="审阅选项">
   <strong>{before} <span>→</span> {after}</strong>
   <div class="group" role="group" aria-label="稿件视图">{views}</div>
-  <div class="group" role="group" aria-label="语言">{languages}</div>
+  {proofs}<div class="group" role="group" aria-label="语言">{languages}</div>
   <div class="jump"><button id="prev" aria-label="上一{nav}" title="上一{nav}">↑</button>
+  <output id="position" title="当前视图中的位置及总数" aria-live="polite" aria-atomic="true"></output>
   <button id="next" aria-label="下一{nav}" title="下一{nav}">↓</button></div>
   <button id="printProof">导出 PDF</button>
 </nav>
@@ -189,6 +216,7 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
   <button id="history">审阅记录</button>
 </div>
 </header>
+<div id="undoNotice" role="status" hidden>批注已删除<button id="undoDelete">撤销</button></div>
 <aside id="panel" aria-label="审阅详情" hidden></aside>
 <main>{body}{extra}<p id="none" hidden>没有待审修改。</p></main>
 <footer>{layout}　·　中文来源　{translation}</footer>
