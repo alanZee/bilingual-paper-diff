@@ -6,10 +6,13 @@
   const config=JSON.parse(one('#settings').textContent);
   const key='paper-review.v1.'+config.project;
   const state={version:1, project:config.project, approvals:{}, notes:{}};
-  // 共用图件源，右栏也随原稿、修订和批准状态切换。
-  for(const slot of many('.paper.zh .mirror')){
-    const original=one('.paper.en [data-key="'+slot.dataset.key+'"]');
-    slot.replaceWith(original.cloneNode(true));
+  // 没有标题译文时沿用原题，和共用图件一样沿用同一批准键。
+  for(const slot of many('.paper.zh .mirror, .paper.zh :is(.heading,.subheading).empty')){
+    const heading=slot.classList.contains('empty');
+    if(heading && !config.meta?.[Number(slot.dataset.key)-1]?.numbers)continue;
+    const copy=one('.paper.en [data-key="'+slot.dataset.key+'"]').cloneNode(true);
+    if(heading)copy.lang='en';
+    slot.replaceWith(copy);
   }
   const edits=new Map(), units=many('.paper .unit[data-key]');
   const ambiguous=new Set(config.ambiguous);
@@ -83,6 +86,26 @@
   const headingLevel=u=>({title:1,heading:2,subheading:3})[
     ['title','heading','subheading'].find(k=>u.classList.contains(k))]||0;
 
+  // 编号属于标题的排版，不进入文字差分、待审计数或批准内容。
+  function numberHeading(u,[old,next]){
+    function prefix(container,number){
+      if(!container)return;
+      let tag=one(':scope > .section-number',container);
+      if(!number){tag?.remove();return}
+      if(!tag){
+        tag=document.createElement('span');
+        tag.className='section-number';
+        container.prepend(tag);
+      }
+      if(u.closest('.zh') && u.lang!=='en')number=number.replace(/^Appendix /,'附录 ');
+      const label=number+' ';
+      if(tag.textContent!==label)tag.textContent=label;
+    }
+    prefix(one('.inline',u)||u,view()==='old'||u.classList.contains('removed')?old:next);
+    prefix(one('.before',u),old);
+    prefix(one('.after',u),next);
+  }
+
   function update(){
     const open=pending(), keep=new Set(), headings=[];
     for(const node of many('.paper [data-edit]')){
@@ -100,6 +123,10 @@
         many('ins:not(.accepted),del.accepted',copy).forEach(x=>x.remove());
         before.replaceChildren(...copy.childNodes);
       }
+    }
+    for(const u of units){
+      const numbers=config.meta?.[Number(u.dataset.key)-1]?.numbers;
+      if(numbers)numberHeading(u,numbers);
     }
     for(const u of units.filter(u=>u.closest('.en'))){
       const n=headingLevel(u);
@@ -516,7 +543,7 @@
       const entries=config.indexes?.[version]?.toc || [];
       for(const [depth,title,page] of entries){
         const deleted=/\\sout@orig/.test(title)&&!/\\uline/.test(title);
-        const label=title.replace(/\\DIFdelbegin[\s\S]*?\\DIFdelend/g,' ')
+        const label=title.replace(/~/g,' ').replace(/\\DIFdelbegin[\s\S]*?\\DIFdelend/g,' ')
           .replace(/\\color\s*\{[^{}]*\}|\\[a-zA-Z@]+|[{}$]/g,'').replace(/\s+/g,' ').trim();
         item(depth,(deleted?'− ':'')+label,pages[page-1]);
       }
@@ -528,17 +555,16 @@
           Number(!!b.closest(preferred))-Number(!!a.closest(preferred)))){
         const key=u.dataset.key, role=config.meta?.[Number(key)-1]?.role;
         if(seen.has(key)||!inLanguage(u)||['paragraph','subparagraph'].includes(role))continue;
-        const removed=u.classList.contains('removed');
-        if((removed && (view()==='new'||u.classList.contains('resolved')))||
-            (view()==='old' && u.classList.contains('added')&&!u.classList.contains('resolved')))continue;
+        const removed=u.classList.contains('removed'), original=view()==='old';
+        if(original ? u.classList.contains('added') :
+            removed && (view()==='new'||u.classList.contains('resolved')))continue;
         const copy=(one('.inline',u)||u).cloneNode(true);
         many('small,.split',copy).forEach(n=>n.remove());
-        const original=removed||view()==='old';
-        many(original?'ins:not(.accepted),del.accepted':'del',copy).forEach(n=>n.remove());
+        many(original?'ins':removed?'ins:not(.accepted),del.accepted':'del',copy).forEach(n=>n.remove());
         const text=copy.textContent.trim();
         if(!text)continue;
         seen.add(key);
-        item(role==='subsubsection'?3:Math.max(1,headingLevel(u)-1),(removed?'− ':'')+text,u);
+        item(role==='subsubsection'?3:Math.max(1,headingLevel(u)-1),(removed&&!original?'− ':'')+text,u);
       }
     }
     if(!one('.toc-item',toc))el('p','本稿未识别到章节标题。',toc);

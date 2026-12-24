@@ -101,6 +101,10 @@ class Unit:
     zh: str = ""
     kind: str = "text"
     role: str = "text"
+    number: str = ""
+
+
+LEVEL = {"chapter": 0, "section": 1, "subsection": 2, "subsubsection": 3}
 
 
 def tex_content(line):
@@ -112,8 +116,12 @@ def parse(files, entry):
     """按实际引用顺序读取。排版命令和注释留在 Git 差异中。"""
     units = []
     visited = set()
+    # Count each source independently, across included files and before alignment.
+    counts = [0] * 4
+    root, appendix = 1, False
 
     def visit(name):
+        nonlocal root, appendix
         if name in visited:
             raise ValueError("不支持同一子文件在多个位置展开 · " + name)
         visited.add(name)
@@ -137,13 +145,29 @@ def parse(files, entry):
                     line = re.sub(r"\\label\{[^{}]*\}\s*$", "", line).rstrip()
             if not line:
                 continue
+            if tex and line == r"\appendix":
+                counts[:] = [0] * 4
+                appendix = True
+                continue
+            number = ""
             kind = role = "text"
             value = line
+            if tex:
+                line = re.sub(r"^(\\(?:chapter|(?:sub){0,2}section)\*?)\[[^\]]*\](?=\{)", r"\1", line)
             heading = TITLE.match(line) if tex else re.match(r"^(#{1,6})\s+(.+)$", line)
             env = ENV.match(line) if tex else None
             targets = include(line) if tex else []
             if heading:
                 role, value = heading.groups()
+                if role in LEVEL and not line.startswith("\\" + role + "*"):
+                    level = LEVEL[role]
+                    root = min(root, level)
+                    counts[level] += 1
+                    counts[level+1:] = [0] * (3-level)
+                    parts = list(map(str, counts[root:level+1]))
+                    if appendix and 1 <= counts[root] <= 26:
+                        parts[0] = ("Appendix " if level == root else "") + chr(64 + counts[root])
+                    number = ".".join(parts)
                 kind = {"title": "title", "author": "byline", "date": "byline", "#": "title", "section": "heading", "chapter": "heading",
                         "##": "heading", "caption": "caption"}.get(role, "subheading")
             elif tex and re.match(r"^\\(?:author|address|affiliation|ead|cortext)(?:\[.*?\])?\{.*\}$", line):
@@ -208,7 +232,7 @@ def parse(files, entry):
                 elif not zh and (re.match(r"^(?:\\(?:label|begin|end|centering|put|vspace|hspace|setcounter|setlength|input|include|bibliography|bibliographystyle|renewcommand|newcommand|usepackage|documentclass|node|draw|hfill|par|medskip|small|begingroup|endgroup|appendix|clearpage|newpage|nolinenumbers|linenumbers|maketitle|hypersetup|captionsetup|modulolinenumbers|endinput|toprule|midrule|bottomrule|hline|footnotesize|scriptsize|resizebox)\b|^\}\s*;?\s*$)",value)):
                     value=""
             if role != "preamble" and (value or zh):
-                units.append(Unit(name, start+1, raw, value, zh, kind, role))
+                units.append(Unit(name, start+1, raw, value, zh, kind, role, number))
             for target in targets:
                 visit(filename(target))
     visit(entry)
@@ -298,12 +322,36 @@ def rows(base, now, entry, epoch, assets, pairs):
         data.append(row)
         anchors.append(key)
         meta.append(dict(file=unit.file, line=unit.line, role=unit.role))
+        if any(u and u.number for u in (old, new)):
+            meta[-1]["numbers"] = [u.number if u else "" for u in (old, new)]
     from collections import Counter
     counts = Counter(anchors)
     for i, key in enumerate(anchors):
         if counts[key] > 1:
             anchors[i] = digest(f"{key}:{meta[i]['line']}:{now[meta[i]['file']]}")
     return data, anchors, meta
+
+
+def compiled_numbers(pairs, meta, indexes):
+    """Prefer each clean TeX build's numbering. The redline can contain both titles."""
+    for side, version in enumerate(("old", "new")):
+        headings = [(pair[side], row) for pair, row in zip(pairs, meta)
+                    if pair[side] and pair[side].number and pair[side].role != "chapter"]
+        toc = indexes.get(version, {}).get("toc", [])
+        if len(toc) != len(headings):
+            continue
+        for (unit, row), (depth, text, _) in zip(headings, toc):
+            if depth != LEVEL[unit.role]:
+                continue
+            # A short title, custom command or extra TOC entry may break the match.
+            title = re.sub(r"\s+", " ", unit.en).strip()
+            line = re.sub(r"\s+", " ", text).strip()
+            if line == title:
+                row["numbers"][side] = ""
+            elif line.endswith(" " + title):
+                prefix = line[:-len(title)].replace("~", " ").strip()
+                if re.fullmatch(r"(?:Appendix )?(?:[A-Z]|\d+|[ivxlcdmIVXLCDM]+)(?:\.\d+)*\.?", prefix):
+                    row["numbers"][side] = prefix
 
 
 def approved_base(before, assets, rows, keys, pairs, approvals):
@@ -378,6 +426,7 @@ def generate(main, before, after, project, epoch, description, args, assets):
         baseline = approved_base(before, assets, entries, anchors, pairs, approvals) if approvals else None
         info["indexes"] = {}
         extra = compile_pages(main, before, after, assets, args.compile, baseline, info["indexes"])
+        compiled_numbers(pairs, meta, info["indexes"])
         info["facsimile"] = True
     return render.document(data, args.view, anchors, info, extra)
 

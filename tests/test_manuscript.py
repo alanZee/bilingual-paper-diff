@@ -12,6 +12,58 @@ sys.path.insert(0,str(SCRIPT.parent))
 import manuscript
 
 
+class HeadingNumbers(unittest.TestCase):
+    def test_separate_versions_and_included_appendix(self):
+        old = {"main.tex": r"""\section{Start}
+\section*{Note}
+\input{part}
+\appendix
+\section{Extra}
+\input{details}""",
+               "part.tex": r"""\subsection{Setup}
+\subsubsection{Detail}
+\section{Results}
+% 中文：结果""",
+               "details.tex": r"""\subsection{Proof}
+\section{Data}"""}
+        new = dict(old)
+        new["main.tex"] = "\\section{New}\n" + old["main.tex"]
+        rows, _, meta = manuscript.rows(old, new, "main.tex", "test", ({}, {}), [])
+        self.assertEqual([m.get("numbers") for m in meta],
+                         [["", "1"], ["1", "2"], None, ["1.1", "2.1"],
+                          ["1.1.1", "2.1.1"], ["2", "3"], ["Appendix A"] * 2,
+                          ["A.1"] * 2, ["Appendix B"] * 2])
+        self.assertEqual(rows[5]["en"], ["Results"] * 2)
+        self.assertEqual(rows[5]["zh"], ["结果"] * 2)
+
+    def test_compiled_numbering_uses_clean_versions(self):
+        files = {"main.tex": "\\section{Setup}\n\\section{Data}"}
+        pairs = []
+        _, _, meta = manuscript.rows(files, files, "main.tex", "test", ({}, {}), pairs)
+        manuscript.compiled_numbers(pairs, meta, {
+            "old": {"toc": [[1, "3 Setup", 5], [1, "Appendix~A Data", 6]]},
+            "diff": {"toc": [[1, "7 Setup", 5], [1, "8 Data", 6]]},
+            "new": {"toc": [[1, "4 Setup", 5], [1, "Appendix~B Data", 6]]}})
+        self.assertEqual([m["numbers"] for m in meta],
+                         [["3", "4"], ["Appendix A", "Appendix B"]])
+
+    def test_short_title_and_author_affiliation(self):
+        files = {"main.tex": r"""\author[x]{Writer\corref{contact}}
+\section[Brief]{Full heading}\label{sec:one}
+\section*{Acknowledgements}"""}
+        author, heading, end = manuscript.parse(files, "main.tex")
+        self.assertEqual(author.en, "Writer")
+        self.assertEqual((heading.en, heading.number), ("Full heading", "1"))
+        self.assertEqual(end.number, "")
+
+    def test_no_spurious_prefix(self):
+        for file, text in [("a.md", "# Title\n\n## 1. Test"),
+                           ("a.tex", "\\title{Title}\n\\section*{1. Test}\n\\paragraph{Item}")]:
+            files = {file: text}
+            _, _, meta = manuscript.rows(files, files, file, "test", ({}, {}), [])
+            self.assertFalse(any("numbers" in m for m in meta))
+
+
 class Session(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
