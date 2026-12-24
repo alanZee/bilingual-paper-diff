@@ -6,7 +6,13 @@
   const config=JSON.parse(one('#settings').textContent);
   const key='paper-review.v1.'+config.project;
   const state={version:1, project:config.project, approvals:{}, notes:{}};
+  // 共用图件源，右栏也随原稿、修订和批准状态切换。
+  for(const slot of many('.paper.zh .mirror')){
+    const original=one('.paper.en [data-key="'+slot.dataset.key+'"]');
+    slot.replaceWith(original.cloneNode(true));
+  }
   const edits=new Map(), units=many('.paper .unit[data-key]');
+  const ambiguous=new Set(config.ambiguous);
   const view=()=>one('input[name=view]:checked').id;
   const visible=e=>e.getClientRects().length>0;
   const git=config.git, native=document.body.classList.contains('native');
@@ -52,29 +58,41 @@
   for(const u of units){
     u.style.setProperty('--line',u.dataset.key);
     const meta=config.meta?.[Number(u.dataset.key)-1];
-    if(['preamble','code'].includes(meta?.role))u.classList.add('tex');
+    if(['preamble','code'].includes(meta?.role)&&!one('img',u))u.classList.add('tex');
     for(const t of many('[data-edit]',u)){
-      const id=t.dataset.edit;
-      if(!edits.has(id))edits.set(id,{unit:u,nodes:[],before:'',after:''});
-      const e=edits.get(id);e.nodes.push(t);
-      e[t.tagName==='DEL'?'before':'after']=t.textContent;
+      const key=t.dataset.edit, id=config.groups?.[key]||key;
+      t.dataset.group=id;
+      if(!edits.has(id))edits.set(id,{id,unit:u,parts:new Map(),units:[]});
+      const entry=edits.get(id);
+      if(!entry.units.includes(u))entry.units.push(u);
+      if(entry.parts.get(key)?.unit && entry.parts.get(key).unit!==u)entry.shared=true;
+      const parts=edits.get(id).parts;
+      if(!parts.has(key))parts.set(key,{unit:u,before:'',after:''});
+      parts.get(key)[t.tagName==='DEL'?'before':'after']=t.textContent;
       t.title='查看此处修订';
     }
   }
-  const pending=()=>Array.from(edits.keys()).filter(id=>!approved(id));
+  const done=e=>[...e.parts.keys()].every(approved);
+  const inLanguage=u=>!one('#english:checked,#chinese:checked') ||
+    !!u.closest(one('#english:checked')?'.en':'.zh');
+  function relevant(entry){
+    if(done(entry)||entry.shared)return entry.units.some(inLanguage);
+    return [...entry.parts].some(([id,p])=>!approved(id)&&inLanguage(p.unit));
+  }
+  const pending=()=>Array.from(edits.values()).filter(e=>relevant(e)&&!done(e));
   const headingLevel=u=>({title:1,heading:2,subheading:3})[
     ['title','heading','subheading'].find(k=>u.classList.contains(k))]||0;
 
   function update(){
     const open=pending(), keep=new Set(), headings=[];
-    for(const [id,entry] of edits){
-      for(const node of entry.nodes)node.classList.toggle('accepted',approved(id));
+    for(const node of many('.paper [data-edit]')){
+      node.classList.toggle('accepted',approved(node.dataset.edit));
     }
     for(const u of units){
       if(!one('[data-edit]',u))continue;
       const partial=!!one('[data-edit]:not(.accepted)',u);
       u.classList.toggle('resolved',!partial);
-      if(partial)keep.add(u.dataset.key);
+      if(partial&&inLanguage(u))keep.add(u.dataset.key);
       const before=one('.before',u);
       // 若一段只批准一部分，旧段在批准处也采用新文，剩余的才是一对差异。
       if(before){
@@ -101,8 +119,8 @@
     one('#edits').disabled=native;
     const page=view()==='pages';
     if(page && persistent){
-      const pendingRebuild=Array.from(edits.keys()).some(id=>
-        approved(id)!==(config.state?.approvals?.[id]?.yes===true));
+      const pendingRebuild=Array.from(edits.values()).some(e=>[...e.parts.keys()].some(id=>
+        approved(id)!==(config.state?.approvals?.[id]?.yes===true)));
       say(pendingRebuild?'原排版尚未同步本页的批准变动。请导出审阅记录后重新编译。':'原排版按生成时的版本显示');
     }else if(status.textContent.startsWith('原排版'))say('');
     document.body.classList.toggle('original-pages',page);
@@ -130,53 +148,62 @@
   }
   one('#only').onclick=()=>setFilter(true);
   one('#all').onclick=()=>setFilter(false);
+  function describe(entry,box,limit){
+    const common=entry.shared;
+    for(const [key,p] of entry.parts){
+      if(limit && !done(entry) && approved(key))continue;
+      el('small',p.unit.title+' · '+(common?'双语共用':p.unit.closest('.zh')?'中文':'EN'),box);
+      if(p.before)el('del',p.before.slice(0,limit),box);
+      if(p.after)el('ins',p.after.slice(0,limit),box);
+      if(!limit&&ambiguous.has(entry.id))decision(entry,[key],approved(key));
+    }
+  }
+  function decision(entry,keys,yes,together=false){
+    const label=together?(yes?'撤销本组批准':'批准以上改动'):(yes?'撤销批准':'批准此处');
+    button(label,()=>{
+      const at=Math.max(Date.now(),...keys.map(k=>(state.approvals[k]?.at||0)+1));
+      for(const key of keys)state.approvals[key]={yes:!yes,at};
+      save();update();review(entry.id);
+    },ambiguous.has(entry.id)&&!together?'':'approve');
+  }
   function review(id){
     const entry=edits.get(id);
     if(!entry)return;
-
     document.dispatchEvent(new CustomEvent('reviewfocus',{detail:id}));
     show('修订详情');
-    const {unit,before,after}=entry;
-    el('small',unit.title+' · '+(unit.closest('.zh')?'中文':'EN'));
-    if(unit.querySelector('.graphic-pair'))el('small','图件修订');
-    if(before)el('del',before);
-    if(after)el('ins',after);
-    const yes=approved(id);
-    button(yes?'撤销批准':'批准此处',()=>{
-      state.approvals[id]={yes:!yes,at:Date.now()};
-      save();update();review(id);
-    },'approve');
-    if(yes)el('small','已批准。后续批次仍保留修订后的正文。');
-    button('返回列表',()=>listEdits(yes));
+    if(ambiguous.has(id))el('small','同一句中的改动无法逐一配对，已合并定位。请核对以下各项。');
+    describe(entry,panel);
+    if(!ambiguous.has(id))decision(entry,[...entry.parts.keys()],done(entry));
+    else if([...entry.parts.values()].filter(p=>p.unit.closest('.en')).length===1)
+      decision(entry,[...entry.parts.keys()],done(entry),true);
+    if(done(entry))el('small','已批准。后续批次仍保留修订后的正文。');
+    button('返回列表',()=>listEdits(done(entry)));
   }
-  function listEdits(done=false){
-    show(done?'本稿已批准':'待审修订');
-    button(done?'查看待审':'查看已批准',()=>listEdits(!done));
+  function listEdits(completed=false){
+    show(completed?'本稿已批准':'待审修订');
+    button(completed?'查看待审':'查看已批准',()=>listEdits(!completed));
     let count=0;
-    const ordered=[...edits];
-    if(matchMedia('(min-width:901px)').matches)
-      ordered.sort((a,b)=>a[1].unit.dataset.key-b[1].unit.dataset.key);
-    for(const [id,e] of ordered){
-      if(approved(id)!==done)continue;
+    const ordered=[...edits.values()].filter(relevant);
+    ordered.sort((a,b)=>a.unit.dataset.key-b.unit.dataset.key);
+    for(const entry of ordered){
+      if(done(entry)!==completed)continue;
       count++;
       const b=button('',()=>{
         if(!['inline','block'].includes(view()))one('label[for=inline]').click();
-        if(done&&filtered)setFilter(false);
-        if(!visible(e.unit)&&one('#both'))one('label[for=both]').click();
-        const marker=many('[data-edit]',e.unit).find(n=>n.dataset.edit===id&&visible(n));
-        jump(marker||e.unit);review(id);
+        if(completed&&filtered)setFilter(false);
+        const marker=many('[data-group="'+entry.id+'"]',main).find(visible);
+        jump(marker||entry.units.find(visible));
+        review(entry.id);
       });
       b.className='snippet';
-      el('small',e.unit.title+' · '+(e.unit.closest('.zh')?'中文':'EN'),b);
-      if(e.before)el('del',e.before.slice(0,120),b);
-      if(e.after)el('ins',e.after.slice(0,120),b);
+      describe(entry,b,120);
     }
-    if(!count)el('p',done?'本稿尚无批准记录。':'没有待审修改。');
+    if(!count)el('p',completed?'本稿尚无批准记录。':'没有待审修改。');
   }
   one('#edits').onclick=()=>listEdits();
   main.addEventListener('click',ev=>{
     const t=ev.target.closest('[data-edit]');
-    if(t&&!t.classList.contains('accepted')&&noneSelected()&&['inline','block'].includes(view()))review(t.dataset.edit);
+    if(t&&!t.classList.contains('accepted')&&noneSelected()&&['inline','block'].includes(view()))review(t.dataset.group);
   });
 
   function noneSelected(){return !getSelection()?.toString().trim()}

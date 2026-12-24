@@ -39,7 +39,7 @@ def save(path, body):
 INPUT = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
 CHINESE = re.compile(r"^\s*%\s*中文\s*[:：]\s?(.*)$")
 TITLE = re.compile(r"^\\(title|author|date|section|subsection|subsubsection|chapter|caption)\*?\{(.+)\}$")
-ENV = re.compile(r"^\\begin\{(align\*?|gather\*?|equation\*?|multline\*?|tabular\*?|tabularx|array|verbatim|algorithmic)\}")
+ENV = re.compile(r"^\\begin\{(align(?:at)?\*?|displaymath|gather\*?|equation\*?|multline\*?|tabular\*?|tabularx|array|verbatim|algorithmic)\}")
 
 
 def include(line):
@@ -145,6 +145,13 @@ def parse(files, entry):
                 role = "code"
             elif tex and i-1 < begin:
                 role = "preamble"
+            elif tex and line.startswith((r"\[","$$")):
+                end = r"\]" if line.startswith(r"\[") else "$$"
+                role = "displaymath"
+                while end not in (line[2:] if i==start+1 else lines[i-1]) and i < len(lines):
+                    i += 1
+                value = "\n".join(lines[start:i])
+                kind = "equation"
             elif env:
                 role = env[1]
                 while "\\end{" + role + "}" not in lines[i-1] and i < len(lines):
@@ -257,6 +264,10 @@ def rows(base, now, entry, epoch, assets, pairs):
             key = digest(key+json.dumps(hashes))
             row["pictures"] = [[graphics.preview(img) for img in side] for side in images]
             row["whole"] = True
+        elif any(images) and en[0]==en[1]:
+            preview=[graphics.preview(img) for img in images[1]]
+            if any(preview):
+                row["pictures"]=[preview,preview]
         pairs.append((old,new))
         data.append(row)
         anchors.append(key)
@@ -284,7 +295,7 @@ def approved_base(before, assets, rows, keys, pairs, approvals):
         else:
             start = stop = positions.get(name,0)
         a,b = row["en"]
-        if row.get("pictures"):
+        if row.get("pictures") and row.get("whole"):
             if render.graphic_id(key) not in approvals:
                 continue
             for ref in graphics.GRAPHIC.findall(b):

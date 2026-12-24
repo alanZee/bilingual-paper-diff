@@ -38,19 +38,19 @@
     const units = items();
     if (matchMedia('(min-width:901px)').matches)
       units.sort((a,b) => Number(a.dataset.key) - Number(b.dataset.key));
+    const groups = new Map();
     for (const u of units) {
       if (native) {
         targets.push({id:u.dataset.key, nodes:[u]});
         continue;
       }
-      const groups = new Map();
       for (const node of u.querySelectorAll('[data-edit]:not(.accepted)')) {
-        const id = node.dataset.edit;
+        const id = node.dataset.group;
         if (!groups.has(id)) groups.set(id, []);
         if (node.getClientRects().length) groups.get(id).push(node);
       }
-      for (const [id,nodes] of groups) if (nodes.length) targets.push({id,nodes});
     }
+    for (const [id,nodes] of groups) if (nodes.length) targets.push({id,nodes});
     buttons.forEach(button => button.disabled = targets.length < 2);
     jump.hidden = native && targets.length < 2;
     let i = targets.findIndex(t => t.id === previous?.id);

@@ -13,6 +13,9 @@ import shutil
 import subprocess
 import tempfile
 
+import objects
+import pairing
+
 # 数值连同符号、指数整体比较。英文按词、汉字按字比较，保留空白和标点。
 TOKEN = re.compile(
     r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+−-]?\d+)?"
@@ -25,14 +28,21 @@ def graphic_id(anchor):
     return hashlib.sha256((anchor + "graphic").encode()).hexdigest()[:32]
 
 
-def diff(old, new, whole=False, anchor=None, approvals=None):
+def diff(old, new, whole=False, anchor=None, approvals=None, changes=None):
     """保留原文与修订文的所有字符。隐藏 ins 或 del 分别恢复两种版本。"""
     if old == new:
         return old if approvals is not None else esc(old)
-    a, b = ([old], [new]) if whole else (TOKEN.findall(old), TOKEN.findall(new))
-    matcher = difflib.SequenceMatcher(str.isspace, a, b, autojunk=False)
+    a, b = objects.table_parts(old), objects.table_parts(new)
+    if a and b and a[::2] == b[::2] and not whole:
+        # 一格一处，数字重复时仍在原位置成对显示。
+        ops = (("equal" if x==y else "replace",i,i+1,i,i+1)
+               for i,(x,y) in enumerate(zip(a,b)))
+    else:
+        whole = whole or bool(a or b)
+        a, b = ([old], [new]) if whole else (TOKEN.findall(old), TOKEN.findall(new))
+        ops = difflib.SequenceMatcher(str.isspace, a, b, autojunk=False).get_opcodes()
     result = []
-    for tag, i, j, k, m in matcher.get_opcodes():
+    for tag, i, j, k, m in ops:
         left, right = esc("".join(a[i:j])), esc("".join(b[k:m]))
         if tag == "equal":
             result.append(html.unescape(left) if approvals is not None else left)
@@ -42,6 +52,9 @@ def diff(old, new, whole=False, anchor=None, approvals=None):
                 # 同一原文位置的一对增删共用一个批准键，其他位置的相同措辞独立。
                 key = json.dumps([anchor, i, j, left, right], ensure_ascii=False)
                 edit_id = hashlib.sha256(key.encode()).hexdigest()[:32]
+                if changes is not None:
+                    sentence = len(pairing.SENTENCE.findall("".join(a[:i])))
+                    changes.append((edit_id,html.unescape(left),html.unescape(right),sentence))
                 if approvals is not None:
                     result.append(html.unescape(right if edit_id in approvals else left))
                     continue
@@ -68,26 +81,28 @@ def fields(obj, allowed):
         raise ValueError("未知字段 " + ", ".join(sorted(extra)))
 
 
-def passage(old, new, whole=False, anchor=None):
+def passage(old, new, whole=False, anchor=None, edits=None, math=False):
     """一份差分供两种标记共用。原稿和清稿沿用行内版本的原始文本。"""
+    fmt = objects.readable if math and not any(
+        objects.TABLE.fullmatch(x.strip()) and not objects.cells(x) for x in (old,new)) else str
     if old == new:
-        return esc(old)
-    changes = diff(old, new, whole, anchor)
+        return fmt(esc(old))
+    changes = diff(old, new, whole, anchor, changes=edits)
     if not old or not new:
-        return changes
+        return fmt(changes)
     # 文字在 diff 中已经转义，只有函数产生的 ins/del 是实际标签。
     before = re.sub(r"<ins\b[^>]*>.*?</ins>", "", changes, flags=re.S)
     after = re.sub(r"<del\b[^>]*>.*?</del>", "", changes, flags=re.S)
-    return (f'<span class="inline">{changes}</span>'
-            f'<span class="split"><span class="before">{before}</span>'
-            f'<span class="after">{after}</span></span>')
+    return (f'<span class="inline">{fmt(changes)}</span>'
+            f'<span class="split"><span class="before">{fmt(before)}</span>'
+            f'<span class="after">{fmt(after)}</span></span>')
 
 
 TAGS = {"title": "h1", "heading": "h2", "subheading": "h3", "text": "p",
         "abstract": "p", "caption": "p", "equation": "div", "byline": "p"}
 
 
-def row_markup(row, seen, source=None):
+def row_markup(row, seen, source=None, info=None):
     fields(row, "label en zh kind whole note pictures")
     label = required(row, "label")
     if label in seen:
@@ -110,11 +125,21 @@ def row_markup(row, seen, source=None):
         raise ValueError("英汉缺文或增删方向不一致")
     note = required(row, "note") if "note" in row else ""
     result = {}
+    edits = {"en":[], "zh":[]}
     for lang, (old, new) in (("en", en), ("zh", zh)):
+        if lang == "zh" and not any(zh) and (kind=="equation" or row.get("pictures")):
+            if not row.get("pictures"):
+                result["zh"] = result["en"]
+                continue
+            # 大图只嵌入一次。浏览器复制原栏的图，共用同一批准键。
+            result["zh"] = (f'<{TAGS[kind]} class="unit mirror" data-key="{len(seen)}" '
+                            f'title="{label}"></{TAGS[kind]}>')
+            continue
         state = "added" if not old else "removed" if not new else (
             "same" if old == new and not note else "changed")
         anchor = source if source is not None else [label, old]
-        text = passage(old, new, whole=whole, anchor=[anchor, lang])
+        text = passage(old, new, whole=whole, anchor=[anchor, lang],
+                       edits=edits[lang], math=kind=="equation")
         if source is not None and lang == "en" and row.get("pictures"):
             def picture(side, label, code):
                 if not code:
@@ -123,6 +148,7 @@ def row_markup(row, seen, source=None):
                 if not imgs or old!=new:
                     imgs += esc(code)
                 return f'<span class="graphic-label">{label}</span>'+imgs
+            edits[lang].clear()
             a,b = row["pictures"]
             key = graphic_id(source)
             left = f'<del data-edit="{key}">'+picture(a,"原图",old)+'</del>' if old else ""
@@ -130,6 +156,9 @@ def row_markup(row, seen, source=None):
             text = '<span class="graphic-pair">'+left+right+'</span>'
             if old and new:
                 state = "changed"
+            if not whole and old == new:
+                text = "".join(f'<img class="graphic-preview" src="{esc(url)}" alt="插图">' for url in b if url) or esc(new)
+                state = "same"
         if not old and not new:
             state = 'same empty'
         elif not text.strip():
@@ -138,6 +167,8 @@ def row_markup(row, seen, source=None):
         tag = TAGS[kind]
         result[lang] = (f'<{tag} class="unit {kind} {state}" data-key="{len(seen)}" '
                         f'title="{label}">{text}{hint}</{tag}>')
+    if info is not None:
+        pairing.link(edits,info)
     return result
 
 
@@ -232,9 +263,10 @@ def document(data, view="inline", anchors=None, info=None, extra=""):
     if not isinstance(rows, list) or not rows:
         raise ValueError("缺少 rows 或列表为空")
     markup, seen = [], set()
+    info = dict(info or {})
     for i, row in enumerate(rows, 1):
         try:
-            markup.append(row_markup(row, seen, None if anchors is None else anchors[i-1]))
+            markup.append(row_markup(row, seen, None if anchors is None else anchors[i-1], info))
         except ValueError as e:
             raise ValueError(f"第 {i} 项 · {e}") from e
     if anchors is None and not any(row.get("kind") == "title" for row in rows):

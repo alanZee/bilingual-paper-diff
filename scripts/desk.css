@@ -96,3 +96,28 @@ body:has(#new:checked,#old:checked) .graphic-label,.graphic-pair .accepted .grap
 @media print {
   .graphic-pair :is(del,ins){break-inside:avoid}
 }
+
+/* 图与表的原件内容保持可读。加减号和底色沿用自然段对照。 */
+.graphic-pair :is(del,ins) {border-inline-start:3px solid currentColor;text-decoration:none!important;margin-inline:0}
+.graphic-pair del .graphic-label {text-decoration:line-through}
+.graphic-pair ins .graphic-label {text-decoration:underline;text-underline-offset:2px}
+.graphic-pair .graphic-label::before {display:inline-block;width:1.4em;content:"+"}
+.graphic-pair del .graphic-label::before {content:"−"}
+body:has(#old:checked,#new:checked) .graphic-pair :is(del,ins),
+.graphic-pair .accepted {border:0;padding:0}
+.unit.equation {overflow-wrap:anywhere}
+.math-line {display:block;white-space:normal;line-height:1.9}
+.data-table {display:table;margin:.2em auto;border-block:1px solid #495558;border-collapse:collapse;
+  font: .95em/1.45 "Times New Roman",serif;white-space:normal;text-align:left;font-variant-numeric:tabular-nums}
+.data-table [role=row] {display:table-row}
+.data-table [role=cell] {display:table-cell;padding:.3em .55em}
+.data-table [role=cell]:last-child {text-align:right}
+.data-table [role=row]+[role=row] {border-top:1px solid #87989c55}
+.data-table :is(del,ins) {display:inline-block}
+.paper .unit:has(.graphic-pair) {text-indent:0}
+
+/* 两栏的图、表和数学量采用相同的字号和行高。 */
+.paper .unit:is(.equation,:has(.graphic-pair)) {font-size:clamp(16px,1.36vw,20px);line-height:1.55}
+@media print {
+  .paper .unit:is(.equation,:has(.graphic-pair)) {font-size:11.5pt;line-height:1.37}
+}

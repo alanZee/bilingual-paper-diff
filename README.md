@@ -11,9 +11,9 @@
 ## 审阅一份稿件
 
 - **切换视图**　行内保留整句，删除用浅红底和红色删除线，新增用浅绿底和绿色下划线。分块视图将改前、改后的自然段上下排列，变动词加深底色。也可单看原稿、修订后或一种语言。
-- **逐处核对**　上下箭头之间显示“第 n 处 / 共 m 处”。一次替换的删除和新增合计一处。双语下分别计算原文和译文，单语下只跳转到可见语言的待审处。
+- **逐处核对**　上下箭头之间显示“第 n 处 / 共 m 处”。一次替换的删除和新增合计一处。对应的中英文改动只计一处，跳转时同时高亮。示例中“增加遮阴条件”和“30 改为 15”的译文顺序相反，仍按两处核对。单语视图只统计当前语言中可见的待审处。
 - **批注**　选中文字，点“添加批注”。在“批注”中定位、修改或删除。误删后 10 秒内可点“撤销”。提示消失后仍能从“批注 → 最近删除”逐条恢复，刷新或关页后清空。原文变化或多处匹配时请据引文复核。扫描图片没有可选文字。
-- **批准**　点击标色处，选“批准此处”。同段其他改动仍待审。在“待审 → 查看已批准”可撤销。中英文改动分别批准。批准只影响审阅标记，不回写论文，也不执行 Git 操作。
+- **批准**　点击标色处，选“批准此处”。同段其他改动仍待审。在“待审 → 查看已批准”可撤销。配对的改动可在任一栏一并批准或撤销。配对先看同段内唯一的数值变化或共用术语，再参考句界。若同句有多处改动难以逐项配对，导航合并定位，详情中仍可分别批准。仅改译文时保留独立入口。批准只影响审阅标记，不回写论文，也不执行 Git 操作。
 - **导出 PDF**　点击页顶按钮，在浏览器打印窗口选择“存储为 PDF”。打印沿用当前范围、语言和标记，省去工具栏和批注面板。需要分享批注时单独导出审阅记录。内置预览器若不支持打印，请在桌面浏览器中打开 HTML。
 - **保存记录**　批注和批准保存在当前浏览器。每批更新同一路径下的 HTML，刷新后继续。若浏览器限制本地文件存储，或要更换路径、浏览器和设备，请先在“审阅记录”中导出 JSON，随后导入新页面或交给生成者。记录仅与对应稿件合并。离线文件不会自动将批注发给作者或代理。
 
@@ -60,9 +60,9 @@ python3 scripts/manuscript.py start /project/main.tex --next
 
 支持 `.tex`、基本 Markdown 和纯文本。LaTeX 按引用顺序展开主稿目录内的静态 `\input{...}` 和 `\include{...}`。段后紧邻的 `% 中文：译文` 显示在右侧，缺译留空，全文无译文时单栏显示。生成器不调用翻译服务。起点也保存静态引用的本地插图。替换同名文件后，图件也会进入待审。文献库、样式文件等仍取编译时的本地版本。动态宏、条件编译和重复引入同一文件不属于自动展开范围。
 
-行内和分块视图按原文顺序重排。图件修改显示前后预览，表格和公式按源码标记字词与数值。静态图片路径需位于手稿目录内。预览支持 PNG、JPEG 及 PDF 首页，需 Pillow 和 pypdfium2。裁切、多页 PDF 指定页和叠加标注请在原排版核对。
+行内和分块视图按原文顺序重排。两栏共用插图、独立公式和表格，各自显示手稿中的图注和表注。插图以浅红、浅绿分块对照。普通文本单元格组成的简单 tabular 和简单公式可直接标出改动。复杂结构保留源码差异，请切换到原排版核对。静态图片路径需位于手稿目录内。预览支持 PNG、JPEG 及 PDF 首页，需 Pillow 和 pypdfium2。裁切、多页 PDF 指定页和叠加标注请在原排版核对。
 
-**原排版** 默认进入差异稿。顶部可选原稿、差异稿或修订后稿，每版均能选字批注和导出 PDF。原稿和修订后稿分别从本轮起点和生成时的工作区编译。差异稿以红色删除线和绿色下划线标记正文，变化的图、表、独立公式和算法优先整块展示旧版和新版，便于核对数值及版面。公式环境和浮动体宜独立起行。复杂宏、跨页表格等请逐页核对两份清稿。差异稿的分页和编号可能随对照内容改变。
+**原排版** 默认进入差异稿。顶部可选原稿、差异稿或修订后稿，每版均能选字批注和导出 PDF。原稿和修订后稿分别从本轮起点和生成时的工作区编译。差异稿以红色删除线和绿色下划线标记正文，图、表、独立公式和算法按红色减号、绿色加号及底色对照。结构匹配时，简单表格中更改的单元格和简单公式中替换的数值、变量另有删除线和下划线。复杂结构保留整块，允许跨页的公式只给版本栏着色。公式环境和浮动体宜独立起行。复杂宏、跨页表格等请逐页核对两份清稿。差异稿的分页和编号可能随对照内容改变。
 
 原排版固定在编译时。网页上的批准即时更新行内和分块视图。导出审阅记录后用 `build … --state review-state.json --compile pdflatex` 重新生成，才能将批准同步到排版差异稿。已批准文字计入差异稿的对照文本，原稿依然保留本轮起点。
 
@@ -81,7 +81,7 @@ python3 examples/demo.py --out output/demo.html
 
 ## English quick start
 
-Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex` and refresh the same HTML file. Use `start /project/main.tex --next` only when a new round begins. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to compile the original, redline and revised versions with latexmk, latexdiff, ulem, pypdfium2 and Pillow. Changes to local figures, tables and display equations are shown in context. To sync browser approvals to the typeset redline, export the record and rebuild with `--state review-state.json`.
+Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex` and refresh the same HTML file. Use `start /project/main.tex --next` only when a new round begins. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to compile the original, redline and revised versions with latexmk, latexdiff, ulem, pypdfium2 and Pillow. Matching edits in both languages share a single navigation stop. Both columns show the same figures, tables and display equations. The typeset redline pairs changed objects and marks edited cells and symbols in simple cases. To sync browser approvals to the typeset redline, export the record and rebuild with `--state review-state.json`.
 
 Read the full paper or filter to pending passages. Switch between inline and stacked edits. Select text to comment, click a change to approve it, and use **导出 PDF** to print the current view to PDF. Approvals and notes live in the browser. Export the review record before switching browsers or locations. Both the HTML and the local round data contain private manuscript text.
 
