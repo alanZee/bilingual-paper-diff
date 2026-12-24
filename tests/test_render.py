@@ -96,6 +96,15 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("<del>", render.passage("", new))
         self.assertNotIn("<ins>", render.passage(old, ""))
 
+    def test_one_pair_per_paragraph(self):
+        pair = render.passage("At six sites. Every 30 min.", "At five sites. Every 15 min.")
+        self.assertEqual(pair.count('class="before"'), 1)
+        self.assertEqual(pair.count('class="after"'), 1)
+        self.assertIn("At <del>six</del> sites. Every <del>30</del> min.", pair)
+        self.assertIn("At <ins>five</ins> sites. Every <ins>15</ins> min.", pair)
+        for a, b in [("删去一段。", ""), ("", "新增一段。")]:
+            self.assertNotIn('class="split"', render.passage(a, b))
+
     def test_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "proof"

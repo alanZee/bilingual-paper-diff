@@ -1,6 +1,7 @@
 /* 审阅控件与论文分开，打印时只保留稿件。 */
 :root {
-  --muted:#51616c; --paper:#fff; --accent:#174d5b; --old:#b51f2b; --new:#15559d;
+  --muted:#51616c; --paper:#fff; --accent:#174d5b; --old:#aa2732; --new:#066342;
+  --old-block:#fff1f0; --new-block:#ecf8f3;
   --sans:system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
 }
 * {box-sizing:border-box}
@@ -39,18 +40,31 @@ main {margin:24px auto; width:96%; max-width:1500px}
 .equation {text-align:center; margin:.9em 0; font-family:"Cambria Math","STIX Two Math","Times New Roman",serif}
 .caption {font-size:.92em; line-height:1.4; margin:.65em 0 1.35em}
 small {display:block; margin-top:.35em; text-indent:0; color:var(--muted); font:13px/1.55 var(--sans)}
-del {color:var(--old); text-decoration:line-through; text-decoration-thickness:.085em; text-decoration-skip-ink:none}
+/* Compare a paragraph in place. Only the words that changed get the darker fill. */
+del {color:var(--old); text-decoration:line-through; text-decoration-thickness:.075em; text-decoration-skip-ink:none}
 ins {color:var(--new); text-decoration:none}
-del + ins {margin-inline-start:.22em}
+del + ins {margin-inline-start:.18em}
 .split,.source {display:none}
 body:has(#block:checked) .inline, body:has(#old:checked) :is(.added,ins,small),
 body:has(#new:checked) :is(.removed,del,small) {display:none}
 body:has(#block:checked) .split {display:block}
-.before,.after {display:block; padding:.23em .72em; border-inline-start:2px solid; text-indent:0}
-.before {background:#fdf5f4; border-color:#cf8d90}
-.after {background:#f3f7fd; border-color:#8daed3; margin-top:.18em}
-body:has(#block:checked) :is(.added,.removed,.changed) {text-indent:0; margin-block:.58em}
-body:has(#block:checked) :is(del,ins) {font-weight:600}
+body:has(#inline:checked) .inline del {background:#fff0ef}
+body:has(#inline:checked) .inline ins {background:#e4f7ed}
+body:has(#inline:checked) ins {text-decoration:underline; text-underline-offset:.15em}
+.before del {background:#ffc9c5; color:#881f2b}
+.after ins {background:#b7ecd0; color:#065339}
+body:has(#block:checked) .added ins {color:inherit}
+body:has(#block:checked) .changed:has(.split),
+body:has(#inline:checked,#block:checked) .paper .unit:is(.added,.removed) {
+  text-indent:0; margin-block:.45em}
+.before,.after,body:has(#inline:checked,#block:checked) .paper .unit:is(.added,.removed) {
+  display:block; position:relative; padding:.32em .58em .32em 1.55em}
+.before,body:has(#inline:checked,#block:checked) .removed {background:var(--old-block)}
+.after,body:has(#inline:checked,#block:checked) .added {background:var(--new-block)}
+.before::before,.after::before,body:has(#inline:checked,#block:checked) :is(.removed,.added)::before {
+  position:absolute; left:.45em; top:.32em; font-family:monospace; font-weight:bold; line-height:inherit}
+.before::before,body:has(#inline:checked,#block:checked) .removed::before {content:"−"; color:var(--old)}
+.after::before,body:has(#inline:checked,#block:checked) .added::before {content:"+"; color:var(--new)}
 body:has(#old:checked,#new:checked) :is(del,ins) {color:inherit; text-decoration:none; margin:0}
 body:has(#inline:checked) .source.inline, body:has(#block:checked) .source.block,
 body:has(#old:checked) .source.old, body:has(#new:checked) .source.new {display:block}

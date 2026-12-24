@@ -1,0 +1,51 @@
+% XeLaTeX, text paragraphs only. ReviewMode: 0 original, 1 inline, 2 paired, 3 revised.
+\RequirePackage{xeCJKfntef,xcolor,tcolorbox}
+\tcbuselibrary{breakable}
+\providecommand{\ReviewMode}{1}
+\definecolor{ReviewOld}{HTML}{AA2732}
+\definecolor{ReviewNew}{HTML}{066342}
+\definecolor{ReviewOldLine}{HTML}{FFF0EF}
+\definecolor{ReviewNewLine}{HTML}{E4F7ED}
+\definecolor{ReviewOldBlock}{HTML}{FFF1F0}
+\definecolor{ReviewNewBlock}{HTML}{ECF8F3}
+\definecolor{ReviewOldWord}{HTML}{FFC9C5}
+\definecolor{ReviewNewWord}{HTML}{B7ECD0}
+
+% Colour only changed runs. Keep an empty side empty for insertions/deletions.
+\newcommand{\ReviewIfText}[2]{\if\relax\detokenize{#1}\relax\else#2\fi}
+\newcommand{\ReviewWord}[3]{\ReviewIfText{#3}{%
+  {\setlength{\fboxsep}{.08em}\colorbox{Review#1#2}{\color{Review#1}%
+    \ifdefined\ReviewStrike\CJKsout{#3}\else
+      \ifnum\ReviewMode=1\relax\CJKunderline{#3}\else#3\fi
+    \fi}}}}
+\newcommand{\ReviewMinus}[2]{{\def\ReviewStrike{}\ReviewWord{Old}{#1}{#2}}}
+\newcommand{\ReviewEdit}[2]{%
+  \ifcase\ReviewMode\relax#1\or
+    \ReviewMinus{Line}{#1}\ReviewIfText{#1}{\ReviewIfText{#2}{\hspace{.15em}}}%
+    \ReviewWord{New}{Line}{#2}\or
+    \ifdefined\ReviewPrior\ReviewMinus{Word}{#1}\else\ReviewWord{New}{Word}{#2}\fi
+    \or#2\fi}
+
+% A replacement is one pair. Whole-paragraph removals/additions get one row.
+\newcommand{\ReviewRow}[3]{%
+  \begin{tcolorbox}[breakable,sharp corners,boxrule=0pt,boxsep=0pt,
+    colback=Review#1Block,colframe=Review#1Block,left=1.45em,right=.45em,
+    top=.31em,bottom=.31em,before skip=0pt,after skip=0pt]
+    \noindent\llap{\textcolor{Review#1}{\bfseries #2}\hspace{.35em}}#3%
+  \end{tcolorbox}}
+\newcommand{\ReviewParagraph}[1]{%
+  \ifnum\ReviewMode=2\relax
+    \par\addvspace{.4em}%
+    {\def\ReviewPrior{}\ReviewRow{Old}{$-$}{#1}}%
+    \nobreak\ReviewRow{New}{$+$}{#1}\par\addvspace{.4em}%
+  \else\par\noindent#1\par\fi}
+\newcommand{\ReviewSolo}[3]{%
+  \par\addvspace{.46em}\ReviewRow{#1}{#2}{#3}\par\addvspace{.46em}}
+\newcommand{\ReviewRemoved}[1]{%
+  \ifcase\ReviewMode\relax\par#1\par\or
+    \ReviewSolo{Old}{$-$}{\textcolor{ReviewOld}{\CJKsout{#1}}}\or
+    \ReviewSolo{Old}{$-$}{\textcolor{ReviewOld}{\CJKsout{#1}}}\fi}
+\newcommand{\ReviewAdded}[1]{%
+  \ifcase\ReviewMode\relax\or
+    \ReviewSolo{New}{$+$}{\textcolor{ReviewNew}{\CJKunderline{#1}}}\or
+    \ReviewSolo{New}{$+$}{#1}\or\par#1\par\fi}

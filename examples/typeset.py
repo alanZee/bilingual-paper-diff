@@ -17,7 +17,7 @@ def build(out, options):
             for lang in ("en", "zh"):
                 name = f"{mode}-{lang}"
                 language = r"\def\zh{}" if lang == "zh" else ""
-                tex = r"\def\mode{%s}%s\input{paper.tex}" % (i, language)
+                tex = r"\def\ReviewMode{%s}%s\input{paper.tex}" % (i, language)
                 subprocess.run([
                     "xelatex", "-no-shell-escape", "-interaction=nonstopmode",
                     "-halt-on-error", "-output-directory=" + work, "-jobname=" + name, tex,

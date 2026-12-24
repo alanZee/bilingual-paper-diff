@@ -8,8 +8,8 @@
 
 ![以虚构的雨后叶温论文为例，左右两页显示在原模板中标出的英汉修订。](examples/preview.png)
 
-- **行内修订**　在原句中标出增删。删除文字标红并加删除线，新增文字标蓝。
-- **分块对照**　只在改动处把旧段排在上面、新段排在下面，只标出变化的字词。未改段落保留一份。
+- **行内修订**　在原句中标出增删。删除用浅红底和红色删除线，新增用浅绿底和绿色下划线。
+- **分块对照**　旧段在上（− 浅红底），新段在下（+ 浅绿底）。只加深变动词的底色。同一段内多处修改只配对一次。独立增删单列，未改段落保留一份。
 - **原稿 / 修订后**　有对应版本时，可隐藏标记，直接通读。示例的文字与数据均为虚构。
 
 ## 在 Codex 中使用
@@ -32,9 +32,9 @@ git clone https://github.com/alanZee/bilingual-paper-diff.git ~/.codex/skills/bi
 
 ### 原稿排版
 
-在原模板中先排好两种修订，按[页面清单规范](references/original-layout.md)生成 HTML。原版页面在网页中以高清图片显示，保留原模板的公式、图表和版面。需要选择或搜索原有文字时，可同时输出直接拼合源页的 PDF。标注会占用篇幅，两种模式的换行和分页可能不同。
+在原模板中先排好两种修订。XeLaTeX 稿件可直接使用[配套修订标记](scripts/review-marks.tex)，按[页面清单规范](references/original-layout.md)生成 HTML。原版页面在网页中以高清图片显示，保留原模板的公式、图表和版面。需要选择或搜索原有文字时，可同时输出直接拼合源页的 PDF。标注会占用篇幅，两种模式的换行和分页可能不同。
 
-下面的命令用 XeLaTeX 编译仓库内的虚构论文并生成示例。需要 TeX Gyre Termes、Fandol 和 xeCJK 等字体与宏包。使用现成的已标注 PDF 时，直接运行 `scripts/render.py pages.json` 并指定 `--out`，无需 TeX。
+下面的命令用 XeLaTeX 编译仓库内的虚构论文并生成示例。需要 TeX Gyre Termes、Fandol、xeCJK 和 tcolorbox 等字体与宏包。使用现成的已标注 PDF 时，直接运行 `scripts/render.py pages.json` 并指定 `--out`，无需 TeX。
 
 ```bash
 python3 -m pip install "pypdfium2>=5" Pillow "pypdf>=5"

@@ -1,5 +1,7 @@
 """使用合成原版页核对双语页序和输出。"""
+import base64
 from io import BytesIO
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -12,6 +14,25 @@ import render
 
 
 class PageTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("PIL"), "可选图像组件")
+    def test_published_pages_have_visible_marks(self):
+        from PIL import Image
+        html = (Path(__file__).resolve().parents[1] / "examples" / "review.html").read_text(
+            encoding="utf-8")
+        expected = {"inline": {"fff0ef", "e4f7ed"},
+                    "block": {"fff1f0", "ecf8f3", "ffc9c5", "b7ecd0"}}
+        palette = set.union(*expected.values())
+        for view in ("old", "inline", "block", "new"):
+            section = html.split(f'<section class="source {view}">', 1)[1].split("</section>", 1)[0]
+            pages = re.findall('src="data:image/png;base64,([^"]+)"', section)
+            self.assertEqual(len(pages), 2)
+            for page in pages:
+                with Image.open(BytesIO(base64.b64decode(page))) as im:
+                    colors = {bytes(rgb).hex() for n, rgb in im.convert("RGB").getcolors(65536) if n > 100}
+                self.assertTrue(expected.get(view, set()) <= colors)
+                if view not in expected:
+                    self.assertFalse(colors & palette)
+
     def test_pairs(self):
         self.assertEqual(pages.page_pairs(None, 2, 2), [[1, 1], [2, 2]])
         valid = [[1, 1], [None, 2], [2, 3]]

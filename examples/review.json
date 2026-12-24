@@ -62,13 +62,13 @@
     },
     {
       "label": "§ 3 ¶2",
-      "en": ["", "At the sixth site, leaf temperature changed by less than 0.2 °C."],
-      "zh": ["", "第六个地点的叶温变化小于 0.2 °C。"]
+      "en": ["The cooling persisted overnight.", ""],
+      "zh": ["降温持续了一整夜。", ""]
     },
     {
       "label": "§ 3 ¶3",
-      "en": ["The cooling persisted overnight.", ""],
-      "zh": ["降温持续了一整夜。", ""]
+      "en": ["", "At the sixth site, leaf temperature changed by less than 0.2 °C."],
+      "zh": ["", "第六个地点的叶温变化小于 0.2 °C。"]
     },
     {
       "label": "§ 3 ¶4",
