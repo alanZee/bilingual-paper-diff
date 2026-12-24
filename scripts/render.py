@@ -18,6 +18,7 @@ import pairing
 
 # 数值连同符号、指数整体比较。英文按词、汉字按字比较，保留空白和标点。
 TOKEN = re.compile(
+    r"(?<!\\)\$(?!\$)(?:\\.|[^$\\])+\$|\\\(.*?\\\)|\\(?:cite[a-z]*|eqref|ref|url|label|hyperref|href|autoref|emph|textbf|textit|textsc|texttt)(?:\[[^\]]*\])*\{[^{}]*\}(?:\{[^{}]*\})?|"
     r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+−-]?\d+)?"
     r"|[a-zA-ZÀ-ÖØ-öø-ÿ]+(?:[’'][a-zA-Z]+)*|\s+|.", re.DOTALL
 )
@@ -38,7 +39,10 @@ def diff(old, new, whole=False, anchor=None, approvals=None, changes=None):
         ops = (("equal" if x==y else "replace",i,i+1,i,i+1)
                for i,(x,y) in enumerate(zip(a,b)))
     else:
-        whole = whole or bool(a or b)
+        # Keep a complex environment valid on both sides of the comparison.
+        whole = whole or bool(a or b) or any(
+            re.match(r"^(?:\\begin\{|\$\$|\\\[)",t.strip()) and objects.readable(esc(t))==esc(t)
+            for t in (old,new))
         a, b = ([old], [new]) if whole else (TOKEN.findall(old), TOKEN.findall(new))
         ops = difflib.SequenceMatcher(str.isspace, a, b, autojunk=False).get_opcodes()
     result = []
@@ -145,8 +149,8 @@ def row_markup(row, seen, source=None, info=None):
                 if not code:
                     return ""
                 imgs = "".join(f'<img class="graphic-preview" src="{esc(url)}" alt="{label}">' for url in side if url)
-                if not imgs or old!=new:
-                    imgs += esc(code)
+                if not imgs:
+                    imgs = "图片预览不可用"
                 return f'<span class="graphic-label">{label}</span>'+imgs
             edits[lang].clear()
             a,b = row["pictures"]
@@ -157,7 +161,7 @@ def row_markup(row, seen, source=None, info=None):
             if old and new:
                 state = "changed"
             if not whole and old == new:
-                text = "".join(f'<img class="graphic-preview" src="{esc(url)}" alt="插图">' for url in b if url) or esc(new)
+                text = "".join(f'<img class="graphic-preview" src="{esc(url)}" alt="插图">' for url in b if url) or "图片预览不可用"
                 state = "same"
         if not old and not new:
             state = 'same empty'
@@ -204,6 +208,12 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
     settings = json.dumps(info, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
     style += "\n" + Path(__file__).with_name("desk.css").read_text(encoding="utf-8")
     script = Path(__file__).with_name("desk.js").read_text(encoding="utf-8") + "\n" + script
+    if info.get("git") and any(name.endswith(".tex") for name in info.get("sources",{})):
+        vendor = Path(__file__).with_name("vendor")
+        library = (vendor/"katex.min.js").read_text(encoding="utf-8")
+        license = (vendor/"KaTeX-LICENSE.txt").read_text(encoding="utf-8")
+        tex = Path(__file__).with_name("reading.js").read_text(encoding="utf-8")
+        script = "/* KaTeX 0.19.1\n"+license+"*/\n"+library+"\n;\n"+tex+"\n"+script
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     layout = "原版页面" if native else "正文重排"
     if info.get("git"):
@@ -238,6 +248,7 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
   <button id="printProof">导出 PDF</button>
 </nav>
 <div id="desk">
+  <button id="contents" aria-expanded="false" aria-controls="toc">目录</button>
   <div class="group filter" role="group" aria-label="展示范围">
     <button id="all" aria-pressed="true">全文</button><button id="only" aria-pressed="false">仅看修订处</button>
   </div>
@@ -249,6 +260,7 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
 </header>
 <div id="noteNotice" role="status" aria-atomic="true"></div>
 <div id="undoNotice" role="status" hidden>批注已删除<button id="undoDelete">撤销</button></div>
+<aside id="toc" hidden aria-label="稿件目录"></aside>
 <aside id="panel" aria-label="审阅详情" hidden></aside>
 <main>{body}{extra}<p id="none" hidden>没有待审修改。</p></main>
 <footer>{layout}　·　中文来源　{translation}</footer>

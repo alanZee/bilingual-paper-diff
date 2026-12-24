@@ -1,4 +1,11 @@
   // Replaces the offline storage adapter only on the private loopback page.
+  const revision = null /*VERSION*/;
+  const downloadPage = button('导出 HTML', ()=>{
+    const link=document.createElement('a');
+    link.href='offline.html';link.download='review-offline.html';link.click();
+  }, 'downloadPage', status.parentElement);
+  downloadPage.title='导出离线副本，副本的新增批注不会自动同步';
+  one('#history').before(downloadPage);
   let disk = null /*RECORD*/;
   const fields = ['notes', 'approvals'];
   state.epoch = disk.epoch;
@@ -6,8 +13,8 @@
   const syncStatus = button('已同步到本机', retry, 'syncStatus', status.parentElement);
   syncStatus.disabled = true;
   status.before(syncStatus);
-  const pendingKey = 'paper-review.pending.' + config.project + '.' + disk.epoch + location.pathname;
-  let busy = false, dirty = false, failed = false, syncTimer, ownDraft;
+  const pendingKey = 'paper-review.pending.' + config.project + '.' + disk.epoch + (revision || location.pathname);
+  let stale = false, busy = false, dirty = false, failed = false, syncTimer, ownDraft;
   const clone = data => JSON.parse(JSON.stringify(data));
   function showSync(text, error=false) {
     syncStatus.textContent = text;
@@ -36,7 +43,7 @@
   }
   function retry() {
     if (failed) {
-      if (!confirm('同一条记录已在别处修改。要放弃此页未同步的改动，读取本机版本吗？取消后可从“审阅记录”导出此页副本。')) return;
+      if (!confirm((stale?'当前稿件已更新。':'同一条记录已在别处修改。')+'要放弃此页未同步的改动，读取本机版本吗？取消后可从“审阅记录”导出此页副本。')) return;
       forgetDraft();
       dirty = false;
       location.reload();
@@ -50,11 +57,12 @@
     const next = clone(state);
     const ctrl = new AbortController(), timeout = setTimeout(()=>ctrl.abort(), 10000);
     try {
-      const body = JSON.stringify({before:disk, next});
+      const body = JSON.stringify({revision, before:disk, next});
       const response = await fetch('state', {method:'POST', headers:{'Content-Type':'application/json'},
         body, signal:ctrl.signal, keepalive:new Blob([body]).size < 60000});
       if (!response.ok) {
-        failed = response.status === 409;
+        stale = response.status === 412;
+        failed = stale || response.status === 409;
         throw Error();
       }
       const result = await response.json();
@@ -81,7 +89,7 @@
       }
     } catch {
       dirty = true;
-      showSync(failed ? '记录冲突，未同步 · 处理' : '未同步到本机 · 重试', true);
+      showSync(stale ? '已有新稿，未同步 · 处理' : failed ? '记录冲突，未同步 · 处理' : '未同步到本机 · 重试', true);
       if (!failed) syncTimer = setTimeout(flush, 5000);
     } finally {
       clearTimeout(timeout);

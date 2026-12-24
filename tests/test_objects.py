@@ -48,6 +48,8 @@ class ObjectTests(unittest.TestCase):
             path = Path(d)
             subprocess.run(["git","init","-q"], cwd=d, check=True)
             def invoke(verb, *args):
+                if verb == "build":
+                    args = ("--offline", "--out", "local/review.html", *args)
                 command = [sys.executable, manuscript.__file__, verb, "main.tex", "--session", "local", *args]
                 subprocess.run(command,cwd=d,check=True,stdout=subprocess.DEVNULL)
             entry = path/"main.tex"

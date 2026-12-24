@@ -77,14 +77,16 @@ def text_layer(page, lang, n):
 
 
 def image_page(page, lang, name, n, scale=2.5):
-    bitmap = page.render(scale=min(scale, 3000 / max(page.get_size())))
+    bitmap = page.render(scale=min(scale, 4200 / max(page.get_size())))
     buf = BytesIO()
-    bitmap.to_pil().save(buf, format="PNG")
+    from PIL import features
+    fmt = "WEBP" if scale >= 4 and features.check("webp") else "PNG"
+    bitmap.to_pil().save(buf, format=fmt, lossless=True, method=1, compress_level=2)
     encoded = base64.b64encode(buf.getvalue()).decode("ascii")
     layer = text_layer(page, lang, n)
     img = (f'<div class="page-wrap {lang}"><img class="facsimile {lang}" alt="{name}第 {n} 页" '
            f'width="{bitmap.width}" height="{bitmap.height}" loading="lazy" draggable="false" '
-           f'src="data:image/png;base64,{encoded}">{layer}</div>')
+           f'src="data:image/{fmt.lower()};base64,{encoded}">{layer}</div>')
     bitmap.close()
     return img
 

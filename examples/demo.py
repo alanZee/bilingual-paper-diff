@@ -138,10 +138,10 @@ def demo(out):
                           "% 中文：第六个地点的叶温变化小于 0.2 °C。\n\n"+r"\section*{4.")
         results.write_text(new, encoding="utf-8")
         sampling(root, 15)
-        run("build", "--compile", "pdflatex")
+        run("build", "--offline", "--compile", "pdflatex")
         out.parent.mkdir(parents=True, exist_ok=True)
         with out.open("xb") as f:
-            f.write((root/"private"/"review.html").read_bytes())
+            f.write((root/"private"/"review-offline.html").read_bytes())
 
 
 if __name__ == "__main__":

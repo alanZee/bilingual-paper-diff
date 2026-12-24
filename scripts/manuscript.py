@@ -15,6 +15,7 @@ import tempfile
 import render
 import graphics
 from review import launch, save, state_file
+import gateway
 
 
 def digest(value):
@@ -98,8 +99,13 @@ class Unit:
     role: str = "text"
 
 
+def tex_content(line):
+    """Strip comments while retaining escaped percent signs."""
+    return re.sub(r"(?<!\\)((?:\\\\)*)%.*$", r"\1", line)
+
+
 def parse(files, entry):
-    """按实际引用顺序读取。保留未识别的 LaTeX，不解析任意命令。"""
+    """按实际引用顺序读取。排版命令和注释留在 Git 差异中。"""
     units = []
     visited = set()
 
@@ -115,6 +121,10 @@ def parse(files, entry):
         while i < len(lines):
             start, line = i, lines[i].strip()
             i += 1
+            if tex:
+                line = tex_content(line).strip()
+                if not line.startswith(r"\label"):
+                    line = re.sub(r"\\label\{[^{}]*\}\s*$", "", line).rstrip()
             if not line:
                 continue
             kind = role = "text"
@@ -130,6 +140,9 @@ def parse(files, entry):
                 role, kind = "author", "byline"
                 value = re.sub(r"^\\[A-Za-z]+(?:\[.*?\])?\{(.*)\}$", r"\1", line)
                 value = re.sub(r"\\(?:corref|fnref)\{[^{}]*\}", "", value)
+            elif tex and (para := re.fullmatch(r"\\(paragraph|subparagraph|section|subsection|subsubsection)\*?\{(.+)\}",line)):
+                role,value = para.groups()
+                kind = "heading" if role=="section" else "subheading"
             elif tex and line == r"\begin{abstract}":
                 abstract = True
                 role = "code"
@@ -141,15 +154,16 @@ def parse(files, entry):
             elif tex and line.startswith((r"\[","$$")):
                 end = r"\]" if line.startswith(r"\[") else "$$"
                 role = "displaymath"
-                while end not in (line[2:] if i==start+1 else lines[i-1]) and i < len(lines):
+                while i < len(lines) and end not in (line[2:] if i==start+1 else tex_content(lines[i-1])):
                     i += 1
-                value = "\n".join(lines[start:i])
+                value = "\n".join(tex_content(t).rstrip() for t in lines[start:i])
                 kind = "equation"
             elif env:
                 role = env[1]
-                while "\\end{" + role + "}" not in lines[i-1] and i < len(lines):
+                clean = (lambda t: t) if role == "verbatim" else tex_content
+                while i < len(lines) and "\\end{" + role + "}" not in clean(lines[i-1]):
                     i += 1
-                value = "\n".join(lines[start:i])
+                value = "\n".join(clean(t).rstrip() for t in lines[start:i])
                 kind = "equation"
             elif tex and (targets or line.startswith(("%", "\\", "{\\", "}"))):
                 role = "code"
@@ -160,6 +174,8 @@ def parse(files, entry):
                         break
                     i += 1
                 value = " ".join(t.strip() for t in lines[start:i])
+                if tex:
+                    value = " ".join(tex_content(t).strip() for t in lines[start:i])
             if abstract and role == "text":
                 kind = "abstract"
             zh = ""
@@ -167,7 +183,17 @@ def parse(files, entry):
                 zh += ("\n" if zh else "") + CHINESE.match(lines[i])[1]
                 i += 1
             raw = "\n".join(lines[start:i])
-            units.append(Unit(name, start+1, raw, value, zh, kind, role))
+            if tex and role == "code" and not graphics.GRAPHIC.search(value):
+                if value.startswith(r"\label{") and zh and units and units[-1].kind in {"heading","subheading","caption"} and not units[-1].zh:
+                    units[-1].zh = zh
+                    units[-1].raw += "\n"+raw
+                    continue
+                if re.match(r"^\\(?:noindent|textbf|textit|emph|cite\w*|eqref|ref|url|href|item|footnote|textsc|texttt|textsuperscript|textsubscript)\b|^\\\(",value):
+                    role="text"
+                elif not zh and (re.match(r"^(?:\\(?:label|begin|end|centering|put|vspace|hspace|setcounter|setlength|input|include|bibliography|bibliographystyle|renewcommand|newcommand|usepackage|documentclass|node|draw|hfill|par|medskip|small|begingroup|endgroup|appendix|clearpage|newpage|nolinenumbers|linenumbers|maketitle|hypersetup|captionsetup|modulolinenumbers|endinput|toprule|midrule|bottomrule|hline|footnotesize|scriptsize|resizebox)\b|^\}\s*;?\s*$)",value)):
+                    value=""
+            if role != "preamble" and (value or zh):
+                units.append(Unit(name, start+1, raw, value, zh, kind, role))
             for target in targets:
                 visit(filename(target))
     visit(entry)
@@ -233,18 +259,8 @@ def rows(base, now, entry, epoch, assets, pairs):
         images = [[files[name] for name in graphics.GRAPHIC.findall(u.en) if name in files]
                   if u else [] for u, files in zip((old,new),assets)]
         changed_image = images[0] != images[1] and any(images)
-        if old and new and old.raw == new.raw and unit.role == "preamble":
-            continue
-        if old and new and old.raw == new.raw and unit.role == "code" and not unit.zh and not changed_image:
-            # 无变化的排版指令和普通注释在源文件中保留。
-            if unit.en.startswith(("\\clearpage", "\\hypersetup", "\\modulolinenumbers", "\\captionsetup", "\\date{}", "%", "\\usepackage", "\\documentclass", "\\newcommand",
-                                   "\\label", "\\begin", "\\end", "\\input", "\\include{",
-                                   "\\setcounter", "\\renewcommand", "\\maketitle", "\\centering")):
-                continue
         en = [u.en if u else "" for u in (old, new)]
         zh = [u.zh if u else "" for u in (old, new)]
-        if old and new and old.raw != new.raw and old.en == new.en and old.zh == new.zh:
-            en = [old.raw, new.raw]
         if old:
             last = f"{old.file}:{old.line}"
         locator = f"{unit.file} · L{unit.line}" + ("" if new else "（原稿）")
@@ -343,7 +359,8 @@ def generate(main, before, after, project, epoch, description, args, assets):
         approvals = {k for k,v in info.get("state",{}).get("approvals",{}).items()
                      if isinstance(v,dict) and v.get("yes") is True}
         baseline = approved_base(before, assets, entries, anchors, pairs, approvals) if approvals else None
-        extra = compile_pages(main, before, after, assets, args.compile, baseline)
+        info["indexes"] = {}
+        extra = compile_pages(main, before, after, assets, args.compile, baseline, info["indexes"])
         info["facsimile"] = True
     return render.document(data, args.view, anchors, info, extra)
 
@@ -356,7 +373,9 @@ def main():
     parser.add_argument("--next", action="store_true", help="明确开启新轮次，使用新的起点")
     parser.add_argument("--base", choices=("HEAD", "index"), help="仅在明确指定其他基准时使用")
     parser.add_argument("--out", type=Path, help="固定 HTML 路径，默认在私有目录中")
-    parser.add_argument("--live", action="store_true", help="启动本机审阅链接，自动同步批注与批准")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="store_true", help="仅导出独立 HTML 副本")
+    mode.add_argument("--live", action="store_true", help="启动本机审阅链接，自动同步批注与批准")
     parser.add_argument("--state", type=Path, help="浏览器导出的审阅记录")
     parser.add_argument("--view", choices=("inline", "block"), default="inline")
     parser.add_argument("--compile", choices=("pdflatex", "xelatex", "lualatex"),
@@ -368,13 +387,13 @@ def main():
             raise ValueError("需要 .tex、.md 或 .txt 手稿")
         root = git(source.parent, "rev-parse", "--show-toplevel").strip()
         project = digest(str(source))
-        session = args.session or Path.home()/".local"/"state"/"bilingual-paper-diff"/project
+        session = args.session or gateway.home()/project
         file = session / "round.json"
         prefix = git(source.parent, "rev-parse", "--show-prefix").strip()
         now = collect(source)
         current = graphics.files_for(source, now, None, prefix)
         if args.action == "start":
-            if args.base or args.out or args.compile or args.state or args.live:
+            if args.base or args.out or args.compile or args.state or args.live or args.offline:
                 raise ValueError("生成选项只用于 build")
             if file.exists():
                 if not args.next:
@@ -406,10 +425,11 @@ def main():
                 raise ValueError("旧起点未保存插图，无法核定图件。请指定含旧图的 Git 版本。")
         if args.compile and source.suffix.lower() != ".tex":
             raise ValueError("原排版仅支持 LaTeX 手稿")
-        target = args.out or session / "review.html"
+        managed = gateway.installed() and not args.offline
+        target = args.out or session / ("review-offline.html" if args.offline else "review.html")
         marker = 'name="paper-review" content="' + project + '"'
         if target.suffix.lower() != ".html" or target.is_symlink() or (
-            target.exists() and marker not in target.read_text(encoding="utf-8")[:1024]
+            (not managed or args.out) and target.exists() and marker not in target.read_text(encoding="utf-8")[:1024]
         ):
             raise ValueError("只能更新本稿生成的 HTML，请指定其他输出位置")
         page = generate(source, before, now, project, epoch, description, args, (previous,current))
@@ -419,7 +439,18 @@ def main():
             before != collect(source, args.base) or previous != graphics.files_for(source, before, args.base, prefix)
         )):
             raise ValueError("出稿期间手稿或基线发生变化，请重新生成")
-        save(target, page.replace("<head>", "<head>\n<meta " + marker + ">", 1))
+        page = page.replace("<head>", "<head>\n<meta " + marker + ">", 1)
+        if managed:
+            with tempfile.TemporaryDirectory() as tmp:
+                internal = Path(tmp)/"review.html"
+                save(internal, page)
+                url = launch(internal)
+            if args.out:
+                save(target, '<!doctype html><meta charset="utf-8"><meta ' + marker +
+                     '><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=' +
+                     url + '"><a href="' + url + '">打开审阅稿</a>')
+            return
+        save(target, page)
         print(target.resolve(), flush=True)
         if args.live:
             launch(target)

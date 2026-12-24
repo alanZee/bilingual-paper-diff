@@ -6,10 +6,10 @@
 #desk .group button[aria-pressed=true],#desk #createNote.ready,#panel :is(#approve,#saveNote) {color:white;background:var(--accent)}
 #status {color:#526c73;font-size:12px;flex:1;min-width:8px}
 button:disabled {opacity:.4;cursor:default}
-#panel {position:fixed;right:12px;top:var(--bar,122px);width:min(348px,94vw);z-index:3;max-height:calc(97vh - var(--bar,122px));
+#toc,#panel {position:fixed;right:12px;top:var(--bar,122px);width:min(348px,94vw);z-index:3;max-height:calc(97vh - var(--bar,122px));
   overflow:auto;overscroll-behavior:contain;padding:0 17px 18px;color:#18343c;background:white;
   box-shadow:0 8px 40px #10243430;border:1px solid #d1dadd;border-radius:10px;overflow-wrap:anywhere}
-#panel .panel-head {display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:white;
+#toc .panel-head,#panel .panel-head {display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:white;
   padding:12px 0;border-bottom:1px solid #e5ebed;margin-bottom:12px}
 #panel :is(p,pre,blockquote,ins,del){white-space:pre-wrap;overflow-wrap:anywhere}
 #panel button {margin:2px 5px 2px 0}
@@ -127,3 +127,26 @@ body:has(#old:checked,#new:checked) .graphic-pair :is(del,ins),
 @media print {
   .paper .unit:is(.equation,:has(.graphic-pair)) {font-size:11.5pt;line-height:1.37}
 }
+#toc {left:12px;right:auto;width:min(380px,94vw);font:14px/1.42 system-ui,sans-serif}
+#toc .toc-item {display:block;width:100%;text-align:left;line-height:1.45;padding:7px 6px 7px calc(6px + var(--depth)*16px);white-space:normal;border:0}
+#toc .toc-item:hover,#toc .toc-item:focus {background:#e6f1f3}
+#toc .toc-item.toc-root {font-weight:650}
+.paper .unit,.page-wrap {scroll-margin-top:calc(var(--bar,122px) + 12px)}
+.paper .unit {min-width:0;overflow-wrap:anywhere}
+.tex-textbf {font-weight:bold}
+.tex-textsc {font-variant:small-caps}
+.tex-textit,.tex-emph {font-style:italic}
+.tex-texttt {font-family:monospace}
+.tex-textsuperscript,.tex-textsubscript {font-size:.8em;vertical-align:super}
+.tex-textsubscript {vertical-align:sub}
+.inline-math math,.display-math math {font-family:math,"STIX Two Math","Cambria Math",serif}
+.inline-math {display:inline-block;max-width:100%;overflow-x:auto;vertical-align:middle;padding:.08em 0}
+.display-math,.table-scroll,.algo-lines {max-width:100%;overflow-x:auto;display:block;white-space:normal;line-height:1.5;text-align:left;text-indent:0}
+.display-math {display:flex;align-items:center;gap:.45em}
+.display-math>.katex {margin-inline:auto;flex:none;padding:.4em .15em}
+.eq-number {font-size:.94em;white-space:nowrap}
+.algo-lines .algo-line {display:block;padding-block:.1em}
+.table-scroll table {width:100%;border-collapse:collapse;font-size:.86em;font-variant-numeric:tabular-nums}
+.table-scroll td {padding:.32em .5em;white-space:nowrap;border-bottom:1px solid #dce4e9}
+.table-scroll tr:first-child {font-weight:bold;border-block:1px solid currentColor}
+@media print {#toc {display:none!important}}

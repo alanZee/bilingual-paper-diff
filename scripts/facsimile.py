@@ -1,5 +1,6 @@
 """Compile three versions of trusted TeX in isolated work directories."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -19,7 +20,20 @@ def populate(root, texts, pictures):
         dest.write_bytes(data)
 
 
-def compile_pages(main, before, after, assets, engine, accepted=None):
+def proof_index(aux):
+    """Use the actual labels, bibliography entries and page numbers from this build."""
+    toc = []
+    for role, num, title, page in re.findall(
+            r'\\contentsline\s*\{((?:sub){0,2}section)\}\s*\{(?:\\numberline\s*\{([^{}]+)\})?(.*?)\}\{(\d+)\}', aux):
+        title = re.sub(r'\\(?:protect|normalfont|bfseries|itshape)\b\s*', '', title)
+        toc.append([1 + role.count("sub"), (num+" "+title).strip(), int(page)])
+    labels = dict(re.findall(r'\\newlabel\{([^{}]+)\}\{\{([^{}]+)\}',aux))
+    cites = {key:[num,author.replace("~"," ")] for key,num,author in re.findall(
+        r'\\bibcite\{([^{}]+)\}\{\{?(\d+)\}?(?:\{[^{}]*\}\{\{([^{}]*)\}\})?',aux)}
+    return dict(toc=toc, labels=labels, citations=cites)
+
+
+def compile_pages(main, before, after, assets, engine, accepted=None, indexes=None):
     try:
         import pypdfium2 as pdfium
         import PIL.Image
@@ -53,9 +67,12 @@ def compile_pages(main, before, after, assets, engine, accepted=None):
                 reason = [line for line in log.splitlines() if line.startswith(("!", "l."))]
                 raise ValueError(title+"编译失败，未引用旧 PDF。\n"+("\n".join(reason[:6]) or log[-800:]))
             result.append(f'<section data-proof="{version}">')
+            if indexes is not None:
+                aux = output.with_suffix(".aux")
+                indexes[version] = proof_index(aux.read_text(encoding="utf-8",errors="replace") if aux.exists() else "")
             with pdfium.PdfDocument(str(output)) as doc:
                 for i,page in enumerate(doc,1):
-                    result.append(image_page(page,"en",title,i,1.65))
+                    result.append(image_page(page,"en",title,i,4.25))
                     page.close()
             result.append("</section>")
     return "".join(result)+"</section>"

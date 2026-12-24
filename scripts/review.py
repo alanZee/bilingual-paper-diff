@@ -28,6 +28,10 @@ def save(path, body):
     os.replace(f.name, path)
 
 
+class Stale(ValueError):
+    """The page has been superseded by another batch."""
+
+
 class Conflict(ValueError):
     """An edit was based on an obsolete version of the same record."""
 
@@ -79,6 +83,13 @@ class Store:
         self.embedded = info.get("state")
         if isinstance(self.embedded, dict):
             self.embedded.setdefault("notes", {})
+
+    @classmethod
+    def bound(cls, page, project, epoch, page_id):
+        obj = cls.__new__(cls)
+        obj.page, obj.project, obj.epoch, obj.page_id = page, project, epoch, page_id
+        obj.path = state_file(project, epoch)
+        return obj
 
     def validate(self, data, legacy=False):
         if (not isinstance(data, dict) or data.get("version") != 1
@@ -138,12 +149,18 @@ class Store:
                 save(self.path, json.dumps(current, ensure_ascii=False, indent=2, allow_nan=False))
             return current
 
-    def html(self):
-        """Adapt only the in-memory copy, including older interactive pages."""
+    def source(self, version=None):
         page = self.page.read_text(encoding="utf-8")
+        if version and sha256(page.encode()).hexdigest() != version:
+            raise Stale()
         info = settings(page)
         if (info["project"], info.get("epoch", self.page_id)) != (self.project, self.epoch):
             raise Conflict("稿件或轮次已变，请使用新链接")
+        return page
+
+    def html(self, version=None):
+        """Adapt only the in-memory copy, including older interactive pages."""
+        page = self.source(version)
         head, _, rest = page.rpartition("<script>")
         script, _, tail = rest.partition("</script>")
         original = script_hash(script)
@@ -159,6 +176,8 @@ class Store:
         script = re.sub(r"    el\('p',persistent\?.*?\);\n",
                         "    el('p','批注与批准自动写入本机。导出仅用于备份或跨设备交接。');\n", script, count=1)
         script = script.replace("data.version!==1", "data.version!==1 || (data.epoch && data.epoch!==state.epoch)", 1)
+        script = script.replace("请导出审阅记录后重新编译", "请重新生成审阅稿")
+        script = script.replace("null /*VERSION*/", json.dumps(version), 1)
         script = script.replace("null /*RECORD*/", snapshot, 1)
         head = head.replace(original, script_hash(script) + "; connect-src 'self'", 1)
         return head + "<script>" + script + "</script>" + tail
@@ -172,9 +191,11 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(10)
 
-    def reply(self, status, body="", kind="text/plain"):
+    def reply(self, status, body="", kind="text/plain", download=False):
         data = body.encode("utf-8")
         self.send_response(status)
+        if download:
+            self.send_header("Content-Disposition", 'attachment; filename="review-offline.html"')
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -185,19 +206,29 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def allowed(self, suffix):
+        self.store, self.version = self.server.store, None
         return self.headers.get("Host") == self.server.host and self.path == self.server.route + suffix
 
     def do_GET(self):
         if self.allowed("ready"):
             return self.reply(200, "ready")
+        if self.allowed("offline.html"):
+            try:
+                page = self.store.source(self.version)
+                return self.reply(200, page, "text/html", download=True)
+            except (OSError, ValueError):
+                return self.reply(409)
         if not self.allowed(""):
             return self.reply(404)
         self.server.last = time.monotonic()
         try:
-            page = self.server.store.html()
+            page = self.store.html(self.version)
         except (OSError, ValueError, KeyError):
-            return self.reply(409, "审阅页已变更或无法读取，请重新生成审阅链接。")
+            return self.reply(409, "审阅页已变更或无法读取，请刷新页面。")
         self.reply(200, page, "text/html")
+
+    def commit(self, data):
+        return self.store.write(data["next"], data["before"])
 
     def do_POST(self):
         if (not self.allowed("state") or self.headers.get("Origin") != "http://" + self.server.host
@@ -210,7 +241,9 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict) or not isinstance(data.get("before"), dict):
                 return self.reply(400)
-            current = self.server.store.write(data["next"], data["before"])
+            current = self.commit(data)
+        except Stale:
+            return self.reply(412)
         except Conflict:
             return self.reply(409)
         except (KeyError, ValueError, RecursionError):
@@ -256,7 +289,8 @@ def serve(store):
 
 
 def launch(page, imported=None, foreground=False):
-    if not foreground:
+    import gateway
+    if not foreground and not gateway.installed():
         cmd = [sys.executable, str(Path(__file__).resolve()), "serve", str(page), "--foreground"]
         if imported:
             cmd.extend(["--import-state", str(imported)])
@@ -275,19 +309,32 @@ def launch(page, imported=None, foreground=False):
         store.write(json.loads(imported.read_text(encoding="utf-8")))
     if store.embedded or not store.path.exists():
         store.write(store.embedded or store.read())
+    if gateway.installed():
+        port = gateway.port_number()
+        route, _ = gateway.publish(store, store.source())
+        url = f"http://{HOST}:{port}{route}"
+        print(url, flush=True)
+        return url
     serve(store)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("serve", "read"))
+    parser.add_argument("action", choices=("serve", "read", "link"))
     parser.add_argument("page", type=Path)
     parser.add_argument("--import-state", type=Path, help="首次迁入旧页导出的记录")
     parser.add_argument("--foreground", action="store_true", help="前台运行，Ctrl-C 停止")
     args = parser.parse_args()
     try:
-        if args.action == "read":
-            store = Store(args.page)
+        if args.action == "link":
+            import gateway
+            print(f"http://{HOST}:{gateway.port_number()}{gateway.resolve(args.page)}")
+        elif args.action == "read":
+            if args.page.suffix.lower() in (".tex", ".md", ".txt"):
+                import gateway
+                store, _ = gateway.current(gateway.resolve(args.page))
+            else:
+                store = Store(args.page)
             if not store.path.exists():
                 raise ValueError("本轮没有同步文件，请核查是否使用了本机审阅链接")
             print(json.dumps(store.read(), ensure_ascii=False, indent=2))

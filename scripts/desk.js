@@ -224,7 +224,8 @@
     const s=getSelection();
     if(!s?.rangeCount||noneSelected())return;
     savedSelection=null;
-    const r=s.getRangeAt(0), u=r.startContainer.parentElement.closest('.unit,.page-text');
+    const r=s.getRangeAt(0), start=r.startContainer;
+    const u=(start.nodeType===Node.ELEMENT_NODE?start:start.parentElement).closest('.unit,.page-text');
     if(!u||!main.contains(u)||!main.contains(r.endContainer))return;
     const lang=u.closest('.en')?'en':'zh';
     const quote=s.toString().trim();
@@ -241,26 +242,39 @@
     if(!noneSelected())remember();
     else if(!one('#noteText'))one('#createNote').classList.remove('ready');
   });
+  const drafts=new Map();
+  let pendingAnchor;
   one('#createNote').onpointerdown=e=>{remember();e.preventDefault()};
   one('#createNote').onclick=()=>{
     remember();
-    if(!savedSelection||noneSelected()){say('请先选中稿件中的文字');return}
-    editNote(null,savedSelection);
+    const anchor=noneSelected()?pendingAnchor:savedSelection;
+    if(!anchor){say('请先选中稿件中的文字');return}
+    editNote(null,anchor);
   };
   function editNote(id,anchor){
     show(id?'编辑批注':'添加批注');
     el('blockquote',anchor.quote);
     const field=el('textarea','');field.id='noteText';field.placeholder='输入批注…';field.setAttribute('aria-label','批注内容');
-    field.value=id?state.notes[id].text:'';
+    const draft=id||JSON.stringify(anchor);
+    field.value=drafts.get(draft)??(id?state.notes[id].text:'');
+    function discard(){
+      drafts.delete(draft);
+      if(!id){pendingAnchor=null;one('#createNote').textContent='添加批注'}
+    }
+    field.oninput=()=>{
+      if(!field.value.trim()){discard();return}
+      drafts.set(draft,field.value);
+      if(!id){pendingAnchor=anchor;one('#createNote').textContent='添加批注 · 草稿'}
+    };
     button('保存批注',()=>{
       if(!field.value.trim()){field.focus();return}
       const uid=id||Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
       state.notes[uid]={anchor,text:field.value,at:Date.now()};
-      save(!id);update();
+      discard();save(!id);update();
       if(id)listNotes();
       else addedNote();
     },'saveNote');
-    button('取消',listNotes);field.focus();
+    button('取消',()=>{discard();listNotes()});field.focus();
   }
   function locate(a){
     if(filtered)setFilter(false);
@@ -367,8 +381,71 @@
       for(const [file,text] of Object.entries(config.sources))showSource(file,text);
     }
   };
+  const toc=one('#toc'), contents=one('#contents');
+  function hideToc(){
+    toc.hidden=true;
+    contents.setAttribute('aria-expanded','false');
+  }
+  function openToc(){
+    close();
+    toc.replaceChildren();
+    const top=el('div','',toc);top.className='panel-head';
+    el('strong','目录',top);button('收起',hideToc,'',top);
+    const item=(level,title,target)=>{
+      if(!target || !title)return;
+      const link=button(title,()=>{
+        hideToc();
+        if(filtered && target.classList.contains('omit'))setFilter(false);
+        target.scrollIntoView({block:'start',behavior:'instant'});
+      },'',toc);
+      link.className=level===1?'toc-item toc-root':'toc-item';
+      link.style.setProperty('--depth',Math.max(0,level-1));
+    };
+    if(view()==='pages'||native){
+      const version=one('input[name=proof]:checked')?.id.slice(5).toLowerCase();
+      const pages=many(native?'.spread.unit':'.page-wrap',version?one('[data-proof="'+version+'"]'):main).filter(visible);
+      const entries=config.indexes?.[version]?.toc || [];
+      for(const [depth,title,page] of entries){
+        const deleted=/\\sout@orig/.test(title)&&!/\\uline/.test(title);
+        const label=title.replace(/\\DIFdelbegin[\s\S]*?\\DIFdelend/g,' ')
+          .replace(/\\color\s*\{[^{}]*\}|\\[a-zA-Z@]+|[{}$]/g,'').replace(/\s+/g,' ').trim();
+        item(depth,(deleted?'− ':'')+label,pages[page-1]);
+      }
+      if(!one('.toc-item',toc))pages.forEach((page,i)=>item(1,'第 '+(i+1)+' 页',page));
+    }else{
+      const seen=new Set();
+      const preferred=one('#chinese:checked')?'.zh':'.en';
+      for(const u of units.filter(u=>headingLevel(u)).sort((a,b)=>Number(a.dataset.key)-Number(b.dataset.key)||
+          Number(!!b.closest(preferred))-Number(!!a.closest(preferred)))){
+        const key=u.dataset.key, role=config.meta?.[Number(key)-1]?.role;
+        if(seen.has(key)||!inLanguage(u)||['paragraph','subparagraph'].includes(role))continue;
+        const removed=u.classList.contains('removed');
+        if((removed && (view()==='new'||u.classList.contains('resolved')))||
+            (view()==='old' && u.classList.contains('added')&&!u.classList.contains('resolved')))continue;
+        const copy=(one('.inline',u)||u).cloneNode(true);
+        many('small,.split',copy).forEach(n=>n.remove());
+        const original=removed||view()==='old';
+        many(original?'ins:not(.accepted),del.accepted':'del',copy).forEach(n=>n.remove());
+        const text=copy.textContent.trim();
+        if(!text)continue;
+        seen.add(key);
+        item(role==='subsubsection'?3:Math.max(1,headingLevel(u)-1),(removed?'− ':'')+text,u);
+      }
+    }
+    if(!one('.toc-item',toc))el('p','本稿未识别到章节标题。',toc);
+    toc.hidden=false;contents.setAttribute('aria-expanded','true');
+    toc.scrollTop=0;
+  }
+  contents.onclick=()=>toc.hidden?openToc():hideToc();
+  // Capture before the clicked revision opens its own details.
+  function dismissOutside(ev){
+    if(!panel.hidden&&!panel.contains(ev.target))close();
+    if(!toc.hidden&&!toc.contains(ev.target)&&!contents.contains(ev.target))hideToc();
+  }
+  document.addEventListener('pointerdown',dismissOutside,true);
+  document.addEventListener('click',dismissOutside,true);
   one('#printProof').onclick=()=>window.print();
-  document.addEventListener('keydown',ev=>{if(ev.key==='Escape')close()});
+  document.addEventListener('keydown',ev=>{if(ev.key==='Escape'){close();hideToc()}});
   document.addEventListener('change',ev=>{
     if(!ev.target.matches('input[type=radio]'))return;
     if(ev.target.name==='proof')return;
