@@ -7,10 +7,9 @@
   const key='paper-review.v1.'+config.project+(config.epoch?'.'+config.epoch:'');
   const state={version:1, project:config.project, approvals:{}, notes:{}};
   if(config.epoch)state.epoch=config.epoch;
-  // 没有标题译文时沿用原题，和共用图件一样沿用同一批准键。
-  for(const slot of many('.paper.zh .mirror, .paper.zh :is(.heading,.subheading).empty')){
+  // 缺译的标题（含无编号小标题）沿用原题和审批键。正文缺译仍留空。
+  for(const slot of many('.paper.zh .mirror, .paper.zh :is(.title,.heading,.subheading).empty')){
     const heading=slot.classList.contains('empty');
-    if(heading && !config.meta?.[Number(slot.dataset.key)-1]?.numbers)continue;
     const copy=one('.paper.en [data-key="'+slot.dataset.key+'"]').cloneNode(true);
     if(heading)copy.lang='en';
     slot.replaceWith(copy);

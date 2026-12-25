@@ -73,6 +73,33 @@ const {chromium} = require('playwright');
     await point(en+'.inline','every');
     await arrow('next','2.1');
     console.log('双语、单语、行内、分块、反向划选、连续跳转和批准筛选通过');
+
+    // 未提供译文的无编号标题也能在右栏定位，同处修订只计一次。
+    const sample = require('node:child_process').execFileSync(process.env.PYTHON || 'python3',
+      ['-c', String.raw`
+import manuscript, render
+old = {'a.tex': r"""\title{Trial}
+\section*{Methods}
+\paragraph*{Early reading}
+Untranslated prose.
+\subparagraph{Calibration}
+% 中文：校准"""}
+new = {'a.tex': old['a.tex'].replace('Early','Late')}
+rows, keys, meta = manuscript.rows(old, new, 'a.tex', 'test', ({}, {}), [])
+data = dict(version=1, title='Trial', before='Old', after='New', translation='ZH', rows=rows)
+print(render.document(data, anchors=keys, info=dict(meta=meta)))
+`], {cwd:resolve(__dirname, '../scripts'),encoding:'utf8'});
+    const check = await browser.newPage();
+    await check.setContent(sample);
+    assert.deepEqual(await check.locator('.zh :is(h1,h2,h3)[lang=en]').allInnerTexts(),
+                     await check.locator('.en :is(h1,h2,h3):not(:last-child)').allInnerTexts());
+    assert.equal(await check.locator('.zh h3').last().innerText(),'校准');
+    assert.equal(await check.locator('.zh p').innerText(),'');
+    assert.equal(await check.locator('#edits').innerText(),'待审 1');
+    await check.click('.zh .inline ins');
+    await check.click('#approve');
+    assert.equal(await check.locator('#edits').innerText(),'待审 0');
+    console.log('无编号标题、已有译文和双语共享批准通过');
   } finally {
     await browser.close();
   }

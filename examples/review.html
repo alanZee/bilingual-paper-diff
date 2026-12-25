@@ -3,7 +3,7 @@
 <head>
 <meta name="paper-review" content="ee2f4b35fdfad734fabcdebe">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-KOyGxBuru4aIEFiTfVTFROCy0Ji1cRtOtzfkUvgGmdk='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-hUqT8m7F+JQ5gDBhWpMTnIy93WKA8vS2I5SNMROU3oA='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Leaf temperature after rainfall · 修订审阅稿</title>
 <style>/* 审阅控件与论文分开，打印时只保留稿件。 */
@@ -554,10 +554,9 @@ SOFTWARE.
   const key='paper-review.v1.'+config.project+(config.epoch?'.'+config.epoch:'');
   const state={version:1, project:config.project, approvals:{}, notes:{}};
   if(config.epoch)state.epoch=config.epoch;
-  // 没有标题译文时沿用原题，和共用图件一样沿用同一批准键。
-  for(const slot of many('.paper.zh .mirror, .paper.zh :is(.heading,.subheading).empty')){
+  // 缺译的标题（含无编号小标题）沿用原题和审批键。正文缺译仍留空。
+  for(const slot of many('.paper.zh .mirror, .paper.zh :is(.title,.heading,.subheading).empty')){
     const heading=slot.classList.contains('empty');
-    if(heading && !config.meta?.[Number(slot.dataset.key)-1]?.numbers)continue;
     const copy=one('.paper.en [data-key="'+slot.dataset.key+'"]').cloneNode(true);
     if(heading)copy.lang='en';
     slot.replaceWith(copy);
