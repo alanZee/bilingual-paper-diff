@@ -15,10 +15,9 @@
     return cmd==='eqref'?'('+n+')':n;
   }
   function math(input,display=false) {
-    const expr=input.replace(/\\(?:label|color)\{[^{}]*\}|\\(?:notag|nonumber)\b/g,'')
+    const expr=input.replace(/\\(?:label|color)\s*\{[^{}]*\}|\\(?:notag|nonumber)\b/g,'')
       .replace(/\\Call\{([^{}]*)\}\{(.*)\}\s*$/,'\\operatorname{$1}($2)')
-      .replace(/\\begin\{(align|gather)\*?\}/,'\\begin{$1ed}')
-      .replace(/\\end\{(align|gather)\*?\}/,'\\end{$1ed}').trim();
+      .replace(/\\(begin|end)\{(align|gather)(at)?\*?\}/g,'\\$1{$2ed$3}').trim();
     const box=span(display?'display-math':'inline-math');
     try {
       katex.render(expr,box,{output:'mathml',displayMode:display,trust:false,
@@ -30,6 +29,106 @@
       details.append(label,document.createTextNode(input));box.append(details);
     }
     return box;
+  }
+  // 一条未修改的公式在两版中可能有不同编号。两栏和分块副本共用同一组编号。
+  const displays=new Map();
+  function collectDisplay(unit,node,block,source) {
+    const env=source.match(/^\\begin\{(equation|align(?:at)?|gather)\}/)?.[1];
+    if(!env)return;
+    const parent=node.parentElement;
+    const side=parent.closest('del,.before,.removed')?'old':parent.closest('ins,.after,.added')?'new':'both';
+    const id=unit.dataset.key+side;
+    if(!displays.has(id)){
+      const grouped=env!=='equation';
+      const labels=grouped?rowLabels(source):[source.match(/\\label\s*\{([^}]+)\}/)?.[1]];
+      const slots=labels.map(key=>key===null?null:{key});
+      displays.set(id,{side,grouped,slots,blocks:[]});
+    }
+    displays.get(id).blocks.push(block);
+  }
+  function rowLabels(source) {
+    // 只在外层换行处分行。null 为免编号行，undefined 为没有标签的编号行。
+    const tokens=/\\(begin|end)\{[^{}]+\}|\\label\s*\{([^{}]+)\}|\\(?:notag|nonumber)\b|\\\\|\\.|[{}]/g;
+    let depth=0, key, skip=false;
+    const labels=[];
+    function finish(){
+      // amsmath 会将免编号行开头的标签留给下一条带编号的公式。
+      labels.push(skip?null:key);
+      if(!skip)key=undefined;
+      skip=false;
+    }
+    for(const [token,env,label] of source.matchAll(tokens)){
+      if(env || token==='{' || token==='}'){
+        depth+=env==='begin'||token==='{'?1:-1;
+      }else if(depth===1){
+        if(label)key=label;
+        else if(token==='\\\\')finish();
+        else if(token==='\\notag'||token==='\\nonumber')skip=true;
+      }
+    }
+    if(!/\\\\\s*\\end\{[a-z]+\}$/.test(source))finish();
+    return labels;
+  }
+  function resolveNumbers(side,index) {
+    const slots=[];
+    for(const display of displays.values()){
+      if(display.side!=='both' && display.side!==side)continue;
+      for(const slot of display.slots)if(slot){
+        if(slot.key && Object.hasOwn(index.labels || {},slot.key))slot[side]=index.labels[slot.key];
+        slots.push(slot);
+      }
+    }
+    if(!config.facsimile || slots.every(s=>s[side]))return;
+    // 仅从对应版本 PDF 的文字层补缺。先用已知编号确定栏边，再逐项核对完整序列。
+    const known=new Set(slots.map(s=>s[side]).filter(Boolean));
+    const marks=[], edges=new Map();
+    for(const el of document.querySelectorAll('[data-proof="'+side+'"] .page-text span')){
+      const value=el.textContent.trim().match(/^\(((?:[A-Za-z0-9]+[.-])*\d+[a-z]?)\)$/)?.[1];
+      if(!value)continue;
+      const right=parseFloat(el.style.left)+parseFloat(el.style.width);
+      if(!Number.isFinite(right))continue;
+      const edge=right.toFixed(1);
+      marks.push({value,edge});
+      if(known.has(value)){
+        if(!edges.has(edge))edges.set(edge,new Set());
+        edges.get(edge).add(value);
+      }
+    }
+    const aligned=marks.filter(m=>edges.get(m.edge)?.size>=2);
+    if(aligned.length!==slots.length || new Set(aligned.map(m=>m.value)).size!==slots.length)return;
+    if(slots.some((s,i)=>s[side] && s[side]!==aligned[i].value))return;
+    slots.forEach((s,i)=>s[side]=aligned[i].value);
+  }
+  function numberDisplay({side,grouped,slots,blocks}) {
+    if(!slots.some(s=>s?.new || s?.old))return;
+    for(const block of blocks){
+      const tag=(slot,el)=>{
+        if(!slot || (!slot.old && !slot.new))return;
+        const number=side==='old'?slot.old:slot.new;
+        const text=grouped?document.createElementNS(el.namespaceURI,'mtext'):span('');
+        text.classList.add('eq-number');
+        text.textContent=number?'('+number+')':'';
+        if(side==='both' && slot.old!==slot.new){
+          text.dataset.oldRef=slot.old?'('+slot.old+')':'';
+          text.dataset.newRef=text.textContent;
+        }
+        el.append(text);
+      };
+      if(!grouped){tag(slots[0],block);continue}
+      // 在原 MathML 行中加入编号列，分式和矩阵的行高由浏览器排版。
+      const table=block.querySelector('semantics > mtable');
+      if(!table || table.children.length!==slots.length)continue;
+      block.classList.add('numbered-rows');
+      const rows=Array.from(table.children);
+      const cols=Math.max(...rows.map(row=>row.children.length));
+      const cell=()=>document.createElementNS(table.namespaceURI,'mtd');
+      rows.forEach((row,i)=>{
+        while(row.children.length<cols)row.append(cell());
+        row.prepend(cell());
+        row.append(cell(),cell());
+        tag(slots[i],row.lastElementChild);
+      });
+    }
   }
   const fragment=/(\$[^$\n]*\$|\\\([\s\S]*?\\\)|\\(?:eqref|ref|autoref|hyperref|cite[a-z]*|textbf|textit|emph|textsc|texttt|url|label|href|textsuperscript|textsubscript)(?:\[[^\]]*\])*\{[^{}]*\}(?:\{[^{}]*\})?)/g;
   function prose(s,index) {
@@ -123,17 +222,20 @@
       const index=node.parentElement.closest('del,.before,.removed') ? old : next;
       if(/^\\begin\{tabular\*?\}/.test(t)){node.replaceWith(table(t,index));continue}
       if(/^\\begin\{algorithmic\}/.test(t)){node.replaceWith(algorithm(t,index));continue}
-      if(/^\\begin\{(?:equation|align|gather|displaymath)\*?\}|^\\\[|^\$\$/.test(t)){
+      if(/^\\begin\{(?:equation|align(?:at)?|gather|displaymath)\*?\}|^\\\[|^\$\$/.test(t)){
         const body=t.replace(/^(?:\\begin\{(?:equation\*?|displaymath)\}|\\\[|\$\$)/,'')
           .replace(/(?:\\end\{(?:equation\*?|displaymath)\}|\\\]|\$\$)$/,'');
         const block=math(body,true);
-        const tag=t.match(/\\label\{([^}]+)\}/)?.[1];
-        if(index.labels?.[tag])block.append(span('eq-number','('+index.labels[tag]+')'));
+        collectDisplay(unit,node,block,t);
         node.replaceWith(block);continue;
       }
       node.replaceWith(prose(node.data,index));
     }
   }
+  resolveNumbers('old',old);
+  resolveNumbers('new',next);
+  displays.forEach(numberDisplay);
+  displays.clear();
   document.addEventListener('reviewupdate',()=>{
     const original=document.querySelector('#old:checked');
     for(const n of document.querySelectorAll('.paper [data-old-ref]'))

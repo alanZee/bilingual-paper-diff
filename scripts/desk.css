@@ -172,6 +172,11 @@ body:has(#block:checked) .added ins:has(>.math-line,>.display-math) {color:var(-
 .display-math,.table-scroll,.algo-lines {max-width:100%;overflow-x:auto;display:block;white-space:normal;line-height:1.5;text-align:left;text-indent:0}
 .display-math {display:flex;align-items:center;gap:.45em}
 .display-math>.katex {margin-inline:auto;flex:none;padding:.4em .15em}
+.numbered-rows>.katex,.numbered-rows math,.numbered-rows math>semantics {display:block;width:100%}
+.numbered-rows semantics>mtable {width:100%}
+.numbered-rows semantics>mtable>mtr>mtd:is(:first-child,:nth-last-child(2)) {width:50%;padding:0}
+.numbered-rows semantics>mtable>mtr>mtd:last-child {padding-inline:.45em 0;text-align:right}
+.eq-number:empty {display:none}
 .eq-number {font-size:.94em;white-space:nowrap}
 .algo-lines .algo-line {display:block;padding-block:.1em}
 .table-scroll table {width:100%;border-collapse:collapse;font-size:.86em;font-variant-numeric:tabular-nums}
