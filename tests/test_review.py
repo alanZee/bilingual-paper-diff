@@ -88,7 +88,7 @@ class Handoff(unittest.TestCase):
             self.assertTrue(config['state']['approvals']['approval1']['yes'])
             self.assertFalse(config['state']['notes'])
             self.assertEqual(store.read()['notes']['comment1'], self.note)
-            run('start', '--next')
+            run('start', '--next', '--reviewed', 'yes')
             run('build')
             self.assertNotIn('state', review.settings(html.read_text()))
             with self.assertRaises(review.Conflict):

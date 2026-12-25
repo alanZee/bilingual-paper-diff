@@ -116,7 +116,7 @@ class Session(unittest.TestCase):
         self.assertEqual(index, self.git("ls-files", "--stage"))
         self.assertIn("In the index.", self.build("--base", "index"))
         self.assertIn("Staged.", self.build("--base", "HEAD"))
-        self.run_tool("start", "--next")
+        self.run_tool("start", "--next", "--reviewed", "yes")
         self.assertNotIn('data-edit="', self.build())
 
     def test_duplicates_and_edit_identity(self):

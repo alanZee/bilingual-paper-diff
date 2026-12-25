@@ -4,8 +4,9 @@
   const many = (s, root=document) => Array.from(root.querySelectorAll(s));
   const panel=one('#panel'), status=one('#status'), main=one('main');
   const config=JSON.parse(one('#settings').textContent);
-  const key='paper-review.v1.'+config.project;
+  const key='paper-review.v1.'+config.project+(config.epoch?'.'+config.epoch:'');
   const state={version:1, project:config.project, approvals:{}, notes:{}};
+  if(config.epoch)state.epoch=config.epoch;
   // 没有标题译文时沿用原题，和共用图件一样沿用同一批准键。
   for(const slot of many('.paper.zh .mirror, .paper.zh :is(.heading,.subheading).empty')){
     const heading=slot.classList.contains('empty');
@@ -29,8 +30,8 @@
     const x=el('button',text,where); if(id)x.id=id; x.onclick=action;return x;
   };
   function merge(data){
-    if(!data || data.version!==1 || data.project!==config.project)
-      throw Error('记录与这份手稿不匹配');
+    if(!data || data.version!==1 || data.project!==config.project || (data.epoch && state.epoch && data.epoch!==state.epoch))
+      throw Error('记录与这份手稿或批次不匹配');
     for(const field of ['approvals','notes']){
       for(const [id,r] of Object.entries(data[field]||{})){
         if(!/^[a-z0-9-]{8,80}$/i.test(id)||!r||!Number.isSafeInteger(r.at))continue;
@@ -193,6 +194,7 @@
     for(const [key,p] of entry.parts){
       if(limit && !done(entry) && approved(key))continue;
       el('small',p.unit.title+' · '+(common?'双语共用':p.unit.closest('.zh')?'中文':'EN'),box);
+      if(state.approvals[key]?.rejected)el('small','已拒绝，待处理',box);
       if(p.before)el('del',p.before.slice(0,limit),box);
       if(p.after)el('ins',p.after.slice(0,limit),box);
       if(!limit&&ambiguous.has(entry.id))decision(entry,[key],approved(key));
@@ -200,11 +202,18 @@
   }
   function decision(entry,keys,yes,together=false){
     const label=together?(yes?'撤销本组批准':'批准以上改动'):(yes?'撤销批准':'批准此处');
-    button(label,()=>{
+    const individual=ambiguous.has(entry.id)&&!together;
+    function decide(accept,rejected=false){
       const at=Math.max(Date.now(),...keys.map(k=>(state.approvals[k]?.at||0)+1));
-      for(const key of keys)state.approvals[key]={yes:!yes,at};
+      for(const key of keys)state.approvals[key]={yes:accept,rejected,at};
       save();update();review(entry.id);
-    },ambiguous.has(entry.id)&&!together?'':'approve');
+    }
+    button(label,()=>decide(!yes),individual?'':'approve');
+    if(!yes){
+      const rejected=keys.every(k=>state.approvals[k]?.rejected);
+      button(rejected?'撤销拒绝':together?'拒绝以上改动':'拒绝此处',
+        ()=>decide(false,!rejected),individual?'':'reject');
+    }
   }
   function review(id){
     const entry=edits.get(id);
@@ -330,7 +339,11 @@
     const quote=s.toString().trim();
     if(!quote)return;
     const pos=u.innerText.indexOf(quote);
-    savedSelection={quote,lang,view:view(),proof:one('input[name=proof]:checked')?.id,label:u.title||u.dataset.key||'',
+    // Only visible markers intersecting the selection count. A paragraph can hold many edits.
+    const scope=u.contains(r.endContainer)?u:main;
+    const touched=many('[data-edit]',scope).filter(n=>r.intersectsNode(n)&&visible(n));
+    const selected=[...new Set(touched.map(n=>n.dataset.edit))];
+    savedSelection={quote,lang,edits:selected,view:view(),proof:one('input[name=proof]:checked')?.id,label:u.title||u.dataset.key||'',
       prefix:pos<0?'':u.innerText.slice(Math.max(pos-40,0),pos),
       suffix:pos<0?'':u.innerText.slice(pos+quote.length,pos+quote.length+40)};
     one('#createNote').classList.add('ready');
@@ -468,7 +481,7 @@
     input.onchange=async()=>{
       if(!input.files.length)return;
       try{merge(JSON.parse(await input.files[0].text()));save();update();if(persistent)say('已合并同一稿件的记录')}
-      catch{say('记录格式错误或不属于本稿')}
+      catch{say('记录格式错误或不属于本稿本批')}
     };
     if(git){
       el('small','生成时间 '+config.stamp);
@@ -476,7 +489,8 @@
         const section=el('details','');el('summary',name,section);
         section.ontoggle=()=>{if(section.open&&!one('pre',section))el('pre',source,section)};
       }
-      showSource('原始 Git 差异（含已批准项）',config.patch||'无源文改动');
+      showSource(config.reviewPatch!==undefined?'本批原始 Git 差异':'原始 Git 差异（含已批准项）',config.patch||'无源文改动');
+      if(config.reviewPatch!==undefined)showSource('审阅差异（含上批未点名修订）',config.reviewPatch||'无源文改动');
       for(const [file,text] of Object.entries(config.sources))showSource(file,text);
     }
   };

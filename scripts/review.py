@@ -105,13 +105,17 @@ class Store:
                         or type(row.get("at")) is not int or not 0 < row["at"] < 2**53):
                     raise ValueError("错误的记录编号或时间")
                 if field == "approvals":
-                    if type(row.get("yes")) is not bool:
+                    if (type(row.get("yes")) is not bool or type(row.get("rejected", False)) is not bool
+                            or (row["yes"] and row.get("rejected"))):
                         raise ValueError("无效批准记录")
                 elif row.get("deleted") is not True:
                     anchor = row.get("anchor")
                     if (row.get("deleted") or not isinstance(row.get("text"), str)
                             or not isinstance(anchor, dict) or not isinstance(anchor.get("quote"), str)):
                         raise ValueError("无效批注")
+                    edits = anchor.get("edits", [])
+                    if not isinstance(edits, list) or any(not isinstance(i, str) for i in edits):
+                        raise ValueError("无效批注选区")
         return data
 
     def read(self):
@@ -171,7 +175,7 @@ class Store:
         # The inline adapter is shared by current and pre-sync offline manuscripts.
         script = (script[:script.index("  function read(){")] + sync
                   + script[script.index("  const notes=()"):])
-        script = script.replace("  const key='paper-review.v1.'+config.project;", "")
+        script = re.sub(r"  const key='paper-review\.v1\.'\+config\.project[^\n]*;", "", script, count=1)
         script = re.sub(r"  window.addEventListener\('storage',[^\n]*\n[^\n]*\n  \}\}?\);", "", script, count=1, flags=re.S)
         script = re.sub(r"    el\('p',persistent\?.*?\);\n",
                         "    el('p','批注与批准自动写入本机。导出仅用于备份或跨设备交接。');\n", script, count=1)

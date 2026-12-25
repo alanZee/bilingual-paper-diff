@@ -4,7 +4,7 @@
 
 [下载交互式 HTML 示例](https://github.com/alanZee/bilingual-paper-diff/raw/refs/heads/main/examples/review.html) · [查看原排版差异稿 PDF](examples/review.pdf) · [技能说明](SKILL.md) · [English](#english-quick-start)
 
-默认显示**全文和本轮行内修订**。点击“仅看修订处”保留待审段落和所属标题。在示例的“原排版 → 差异稿”第 2 页，可核对同名插图、公式和表格的修改。下图的论文、译文和数据均为虚构。
+默认显示**全文和本批行内修订**。点击“仅看修订处”保留待审段落和所属标题。在示例的“原排版 → 差异稿”第 2 页，可核对同名插图、公式和表格的修改。下图的论文、译文和数据均为虚构。
 
 ![在完整双语论文中审阅红色删除线和绿色新增文字](examples/preview.png)
 
@@ -15,7 +15,7 @@
 - **切换视图**　行内保留整句，删除用浅红底和红色删除线，新增文字用浅绿底和绿色下划线，新增公式保留绿色且不加下划线。分块视图将改前、改后的自然段上下排列，变动词加深底色。也可单看原稿、修订后或一种语言。
 - **逐处核对**　上下箭头之间显示“第 n 处 / 共 m 处”。一次替换的删除和新增合计一处。对应的中英文改动只计一处，跳转时同时高亮。示例中“增加遮阴条件”和“30 改为 15”的译文顺序相反，仍按两处核对。单语视图只统计当前语言中可见的待审处。
 - **批注**　选中文字，点“添加批注”。保存后侧栏自动收起，右上角短暂提示新增条数和当前总数。在“批注”中定位、修改或删除。误删后 10 秒内可点“撤销”。提示消失后仍能从“批注 → 最近删除”逐条恢复，刷新或关页后清空。原文变化或多处匹配时请据引文复核。扫描图片没有可选文字。
-- **批准**　点击标色处，选“批准此处”。同段其他改动仍待审。在“待审 → 查看已批准”可撤销。配对的改动可在任一栏一并批准或撤销。配对先看同段内唯一的数值变化或共用术语，再参考句界。若同句有多处改动难以逐项配对，导航合并定位，详情中仍可分别批准。仅改译文时保留独立入口。批准只影响审阅标记，不回写论文，也不执行 Git 操作。
+- **批准与拒绝**　点击标色处，可选“批准此处”或“拒绝此处”。拒绝后本批仍显示该项，详情会标记待处理，可撤销拒绝。同段其他改动仍待审。在“待审 → 查看已批准”可撤销。配对的改动可在任一栏一并批准或撤销。配对先看同段内唯一的数值变化或共用术语，再参考句界。若同句有多处改动难以逐项配对，导航合并定位，详情中仍可分别批准。仅改译文时保留独立入口。批准只影响审阅标记，不回写论文，也不执行 Git 操作。
 - **导出 PDF**　点击页顶按钮，在浏览器打印窗口选择“存储为 PDF”。打印沿用当前范围、语言和标记，省去工具栏和批注面板。需要分享批注时单独导出审阅记录。内置预览器若不支持打印，请在桌面浏览器中打开 HTML。
 - **本机自动保存**　使用代理提供的本机链接。添加、修改、删除、恢复批注以及批准、撤销批准后，等待工具栏显示“已同步到本机”。随后只需告诉同机代理“审阅完了”，无需传文件。下载示例或直接双击 HTML 时，记录仅存于当前浏览器。
 - **同步失败**　页面保留未同步的编辑并自动重试。请保留页面，直到确认同步成功。同一记录在两页分别修改时，后提交的页面提示冲突。可先手工导出保留该页内容，再点击冲突提示读取磁盘版本。跨设备、离线或备份时使用“审阅记录 → 导出记录”。
@@ -32,30 +32,52 @@ git clone https://github.com/alanZee/bilingual-paper-diff.git ~/.codex/skills/bi
 
 在改稿前告诉代理
 
-> 用 $bilingual-paper-diff 记录本轮起点。改完后从当前手稿生成一份完整的双语 HTML 审阅稿，每批沿用这个起点。
+> 用 $bilingual-paper-diff 记录本轮起点。改完后从当前手稿生成一份完整的双语 HTML 审阅稿，每次新批开始前先确认上批审阅情况。
 
 ### 手动运行
 
 在技能目录运行。需要 Git 和 Python 3.9+，手稿位于 Git 工作树，编码为 UTF-8。
 
 ```bash
-# 动笔前运行一次
+# 首次动笔前运行一次
 python3 scripts/manuscript.py start /project/main.tex
 
-# 每批改完后运行，打开输出中的本机链接
+# 本批改完后运行，打开输出中的本机链接
 python3 scripts/manuscript.py build /project/main.tex --live
 
 # 已启用按需服务时，用主稿路径找回入口和读取反馈
 python3 scripts/review.py link /project/main.tex
 python3 scripts/review.py read /project/main.tex
-
-# 只有明确开启新一轮时，才在动笔前替换上轮起点
-python3 scripts/manuscript.py start /project/main.tex --next
 ```
 
 起点包括当时已暂存、未暂存和已被引用的新文件内容。生成时重新读取磁盘上的全文，使用 Git 比较前后两套源文件，并将差异按段落、字词标记。中途暂存或提交不会自行重置起点。**没有事前记录就无法还原当时未提交的内容。** 只有明确需要与提交或暂存区比较时，才用 `build … --base HEAD` 或 `build … --base index`。
 
-同轮批准按原位置和改动内容识别。批准后保留新文，后续批次同一改动不再标色。改词再次变化、段落拆并或无法可靠匹配时可能重新待审。新一轮只比较新起点以后的修改，包括尚未审完的旧段落在内，之前已有的文字都作为底稿。
+### 连续修订
+
+每次启动新一轮或新一批时，代理先查上一批是否全部审完。默认选项是“是，且不再询问”，明确选择后只为这篇手稿记住。仅选择“是”只对当次生效。只重新生成同批页面不换起点。审查完成和批准修改是两个独立决定。
+
+```bash
+python3 scripts/manuscript.py status /project/main.tex
+python3 scripts/review.py read /project/main.tex
+```
+
+若状态是 `first`，按上面的首次流程操作。`open` 时已记录本批起点，继续工作。`ask` 时先回答是否审完。`always` 时可直接使用 `start … --next`，需要恢复询问时用 `status … --ask-again`。上批没审完时明确指定 `no` 仍然有效。
+
+```bash
+# 以下分支只选其一，均在动笔前执行
+python3 scripts/manuscript.py start /project/main.tex --next --reviewed always
+python3 scripts/manuscript.py start /project/main.tex --next --reviewed yes
+
+# 未审完时先核对清单，再开始新批
+python3 scripts/manuscript.py status /project/main.tex --list
+python3 scripts/manuscript.py start /project/main.tex --next --reviewed no
+```
+
+- 已审完时只显示本批动笔前到出稿时的变化。上批未审完时还保留上批未被点名的修订，未审项可以连续递延。另有明确要求时以用户指定范围为准。
+- 网页选区批注按实际覆盖的修订匹配。明确批准、拒绝或批注过的旧改动不再重复显示。撤销批准和拒绝含义不同，已撤销的决定与已删除的批注不单独计入。批注、拒绝都不会把原文自动改回，也不会写入批准。
+- 代理按清单核对会话、截图、旧批注和原排版中的反馈。若另有点名项，在 `--reviewed no` 后为每项附加一次 `--named ID`，使用清单中的实际编号。可先用 `status … --list --named ID` 预核对。不要凭段号一次排除整段。无法唯一定位的旧批注会提示复核，未匹配的变化继续显示。
+- 例如上批把 10 改为 12、20 改为 24。用户只批注了 12，且没有审完。本批再把 12 改为 13 时，显示 12 → 13 和 20 → 24。若把 12 改回 10，显示 12 → 10。含旧修订时“对照稿”是用于显示这些变化的合成版本。“审阅记录”分别提供本批原始 Git 差异和包含旧项的审阅差异。
+- 离线开关 `--offline` 只用于 `build`。交接离线反馈时，在 `status … --list` 与 `start … --next --reviewed no` 两条命令中都传入 `--state review-state.json`。旧版自定义目录沿用原来的 `--session`，必要时用 `--previous /path/to/review.html` 指明上批页面。保留该页直到新批开始。迁入的本机页若只有源码和原始差异，可在临时目录还原文本起点。缺少旧图、批次或修订编号不匹配时，先核对原有材料，不会静默清除待审项。
 
 | 选项 | 作用 |
 |---|---|
@@ -77,9 +99,9 @@ python3 scripts/manuscript.py start /project/main.tex --next
 
 **放大插图**　点击任一栏的图片，或用 Tab 选中后按 Enter。用滚轮或加减按钮缩放，拖动查看细节，按 Esc 或点图外空白关闭。查看图片修订时可点“修订详情”进行批准。原排版中点击非文字区域可放大整页，文字仍可选中批注。插图预览长边最多 2800 像素，清晰度取决于源图。
 
-**原排版** 默认进入差异稿。采用高分辨率无损页面和可选择的文字层，最长边上限为 4200 像素。顶部可选原稿、差异稿或修订后稿，每版均能选字批注和导出 PDF。原稿和修订后稿分别从本轮起点和生成时的工作区编译。差异稿以红色删除线和绿色下划线标记正文，图、表、独立公式和算法按红色减号、绿色加号及底色对照。结构匹配时，简单表格中更改的单元格和简单公式中替换的数值、变量另有删除线和下划线。独立公式优先按内容配对，单改标签或注释时只显示一次。删除的公式用红色删除线，新增公式用绿色，不加下划线。多行对齐结构一致时只标改动的单元。单独删除的无标签 equation 不沿用新稿编号。公式环境和浮动体宜独立起行。复杂宏、跨页表格等请逐页核对两份清稿。差异稿的分页和编号可能随对照内容改变。
+**原排版** 默认进入差异稿。采用高分辨率无损页面和可选择的文字层，最长边上限为 4200 像素。顶部可选原稿、差异稿或修订后稿，每版均能选字批注和导出 PDF。原稿和修订后稿分别从本批起点和生成时的工作区编译。带入旧修订时，原稿位置显示同范围的对照稿。差异稿以红色删除线和绿色下划线标记正文，图、表、独立公式和算法按红色减号、绿色加号及底色对照。结构匹配时，简单表格中更改的单元格和简单公式中替换的数值、变量另有删除线和下划线。独立公式优先按内容配对，单改标签或注释时只显示一次。删除的公式用红色删除线，新增公式用绿色，不加下划线。多行对齐结构一致时只标改动的单元。单独删除的无标签 equation 不沿用新稿编号。公式环境和浮动体宜独立起行。复杂宏、跨页表格等请逐页核对两份清稿。差异稿的分页和编号可能随对照内容改变。
 
-原排版固定在编译时。网页上的批准即时更新行内和分块视图。用 `build … --live --compile pdflatex` 重新生成时自动带入本轮已同步的批准。离线交接时可另加 `--state review-state.json`。已批准文字计入差异稿的对照文本，原稿依然保留本轮起点。
+原排版固定在编译时。网页上的批准即时更新行内和分块视图。用 `build … --live --compile pdflatex` 重新生成时自动带入本轮已同步的批准。离线交接时可另加 `--state review-state.json`。已批准文字计入差异稿的对照文本，当前批次的起点保持不变。
 
 编译需要可信模板、匹配的 TeX 引擎、latexmk、latexdiff、ulem 及手稿自身依赖。下方虚构示例另用 standalone 生成同名的采样图。
 
@@ -113,7 +135,7 @@ python3 scripts/review.py serve /path/to/review.html --import-state /path/to/rev
 
 ## English quick start
 
-Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex --live` and open the private loopback URL. On macOS, run `python3 scripts/gateway.py install` once for on-demand activation. Retrieve the same URL with `python3 scripts/review.py link /project/main.tex` and read feedback with `python3 scripts/review.py read /project/main.tex`. Use `python3 scripts/gateway.py uninstall` to remove the user agent. Without this service, use `read /path/to/review.html` and restart the temporary server with `serve /path/to/review.html` after 12 idle hours. Use `start /project/main.tex --next` only when a new round begins. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to compile the original, redline and revised versions with latexmk, latexdiff, ulem, pypdfium2 and Pillow. Matching edits in both languages share a single navigation stop. Both columns show the same figures, tables and display equations. The typeset redline pairs changed objects and marks edited cells and symbols in simple cases. Rebuilding automatically applies synced approvals to the typeset redline.
+Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex --live` and open the private loopback URL. On macOS, run `python3 scripts/gateway.py install` once for on-demand activation. Retrieve the same URL with `python3 scripts/review.py link /project/main.tex` and read feedback with `python3 scripts/review.py read /project/main.tex`. Use `python3 scripts/gateway.py uninstall` to remove the user agent. Without this service, use `read /path/to/review.html` and restart the temporary server with `serve /path/to/review.html` after 12 idle hours. Before each new round or batch, run `status /project/main.tex` and ask whether the previous review is complete. Use `start /project/main.tex --next --reviewed yes` for fresh changes only, `always` to remember this choice for the manuscript, or `no` to also carry forward edits the user has not addressed. Use `status … --list` and repeat `--named ID` for additional feedback outside the page. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to compile the original, redline and revised versions with latexmk, latexdiff, ulem, pypdfium2 and Pillow. Matching edits in both languages share a single navigation stop. Both columns show the same figures, tables and display equations. The typeset redline pairs changed objects and marks edited cells and symbols in simple cases. Rebuilding automatically applies synced approvals to the typeset redline.
 
 Read the full paper or filter to pending passages. Switch between inline and stacked edits. Select text to comment, click a change to approve it, and use **导出 PDF** to print the current view to PDF. The local link saves notes and decisions to a private file. Opening the standalone HTML directly uses browser storage only. Export the record for offline handoff or a different machine. Both the HTML and the local round data contain private manuscript text.
 

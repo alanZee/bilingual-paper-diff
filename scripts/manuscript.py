@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 
 import render
+import batches
+import review
 import graphics
 from objects import DISPLAY, math_key
 from review import launch, save, state_file
@@ -41,7 +43,7 @@ ENV = re.compile(r"^\\begin\{(align(?:at)?\*?|displaymath|gather\*?|equation\*?|
 
 
 def include(line):
-    return INPUT.findall(re.split(r"(?<!\\)%", line, 1)[0])
+    return INPUT.findall(re.split(r"(?<!\\)%", line, maxsplit=1)[0])
 
 
 def filename(name):
@@ -290,7 +292,7 @@ def align(old, new):
             yield from pair(old[i:j], new[k:m])
 
 
-def rows(base, now, entry, epoch, assets, pairs):
+def rows(base, now, entry, epoch, assets, pairs, preview=True):
     data, anchors, meta = [], [], []
     last = ""
     for old, new in align(parse(base, entry), parse(now, entry)):
@@ -312,12 +314,12 @@ def rows(base, now, entry, epoch, assets, pairs):
         if changed_image:
             hashes = [[sha256(blob).hexdigest() for _,blob in side] for side in images]
             key = digest(key+json.dumps(hashes))
-            row["pictures"] = [[graphics.preview(img) for img in side] for side in images]
+            row["pictures"] = [[graphics.preview(img) for img in side] for side in images] if preview else True
             row["whole"] = True
-        elif any(images) and en[0]==en[1]:
-            preview=[graphics.preview(img) for img in images[1]]
-            if any(preview):
-                row["pictures"]=[preview,preview]
+        elif preview and any(images) and en[0]==en[1]:
+            thumbnails=[graphics.preview(img) for img in images[1]]
+            if any(thumbnails):
+                row["pictures"]=[thumbnails,thumbnails]
         pairs.append((old,new))
         data.append(row)
         anchors.append(key)
@@ -358,7 +360,8 @@ def approved_base(before, assets, rows, keys, pairs, approvals):
     """只调整差异稿的对照文本。原稿和修订后稿始终使用各自的源文件。"""
     sources = {name: text.splitlines(keepends=True) for name,text in before.items()}
     images = dict(assets[0])
-    positions = {}
+    # An insertion before the first visible unit still belongs after the TeX preamble.
+    positions = {old.file: old.line-1 for old,_ in reversed(pairs) if old}
     changes = {}
     for row,key,(old,new) in zip(rows,keys,pairs):
         name = (old or new).file
@@ -369,28 +372,45 @@ def approved_base(before, assets, rows, keys, pairs, approvals):
         else:
             start = stop = positions.get(name,0)
         a,b = row["en"]
+        zh0,zh1 = row["zh"]
+        translated = render.diff(zh0,zh1,whole=row.get("whole",False),
+                                 anchor=[key,"zh"],approvals=approvals)
         if row.get("pictures") and row.get("whole"):
-            if render.graphic_id(key) not in approvals:
-                continue
-            for ref in graphics.GRAPHIC.findall(b):
-                if ref in assets[1]:
-                    images[ref] = assets[1][ref]
-            value = b
+            value = a
+            if render.graphic_id(key) in approvals:
+                for ref in graphics.GRAPHIC.findall(b):
+                    if ref in assets[1]:
+                        images[ref] = assets[1][ref]
+                value = b
         else:
             value = render.diff(a,b,anchor=[key,"en"],approvals=approvals)
-        if value == a:
+        if (value, translated) == (a, zh0):
             continue
-        if value == b:
+        if (value, translated) == (b, zh1):
             raw = new.raw if new else ""
-        elif a in old.raw:
-            raw = old.raw.replace(a,value,1)
         else:
-            raw = value
+            raw = (old or new).raw
+            original = a if old else b
+            if value != original:
+                if original in raw:
+                    raw = raw.replace(original, value, 1)
+                elif (old or new).kind in ("text", "abstract"):
+                    raw = value
+                else:
+                    raise ValueError("无法还原部分点名的源文，请核对 " + row["label"])
+            raw = "\n".join(line for line in raw.splitlines() if not CHINESE.match(line))
+            if translated:
+                raw += ("\n" if raw else "") + "\n".join("% 中文："+line for line in translated.splitlines())
         changes.setdefault(name,[]).append((start,stop,raw))
     for name,items in changes.items():
         lines=sources.setdefault(name,[])
         for start,stop,raw in reversed(items):
-            lines[start:stop] = [raw + ("\n\n" if start==stop else "\n")] if raw else []
+            if start == stop and raw:
+                # Preserve paragraph boundaries at both ends of a new passage.
+                prefix = "\n" if start and lines[start-1].strip() else ""
+                suffix = "\n" if start < len(lines) and lines[start].strip() else ""
+                raw = prefix + raw + suffix
+            lines[start:stop] = [raw + "\n"] if raw else []
     return {name:"".join(lines) for name,lines in sources.items()}, images
 
 
@@ -405,6 +425,9 @@ def generate(main, before, after, project, epoch, description, args, assets):
     info = dict(project=project, git=True, single=not translated, meta=meta,
                 patch=patch(before, after), sources=after, epoch=epoch,
                 stamp=datetime.now().astimezone().isoformat(timespec="seconds"))
+    if getattr(args, "batch_start", None) is not None:
+        info["reviewPatch"] = info["patch"]
+        info["patch"] = patch(args.batch_start, after)
     records = args.state or state_file(project, epoch)
     if args.state or records.exists():
         state = json.loads(records.read_text(encoding="utf-8"))
@@ -431,12 +454,74 @@ def generate(main, before, after, project, epoch, description, args, assets):
     return render.document(data, args.view, anchors, info, extra)
 
 
+def recover_base(source, info):
+    """A migrated private page may be the only surviving record of a legacy batch."""
+    delta = info.get("reviewPatch", info["patch"])
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        for name, text in info["sources"].items():
+            if filename(name) != name:
+                raise ValueError("上批文件名无效")
+            path = root/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode("utf-8"))
+        if delta:
+            # Only regular text files from the archived review, never the worktree.
+            if re.search(r"(?m)^(?:new |deleted |old )?(?:file )?mode (?!10064[04])", delta):
+                raise ValueError("上批记录包含非普通文件")
+            subprocess.run(["git","apply","--no-index","--whitespace=nowarn","-R","-p2","-"],
+                           cwd=root, input=delta.encode(), check=True, capture_output=True)
+        base = {path.relative_to(root).as_posix():path.read_bytes().decode("utf-8")
+                for path in root.rglob("*") if not path.is_symlink() and path.is_file()}
+    pictures = graphics.files_for(source,base,None,"")
+    return base, pictures
+
+
+def previous_edits(source, saved, page, now, current, args):
+    if not page or not page.is_file():
+        raise ValueError("找不到上一批审阅页，请用 --previous 指定对应文件")
+    store = review.Store(page)
+    if (store.project, store.epoch) != (saved["project"], saved["epoch"]):
+        raise ValueError("上一批审阅页与手稿或批次不匹配")
+    html = store.source()
+    info = review.settings(html)
+    tip = info["sources"]
+    if "sources" in saved:
+        base, pictures = batches.comparison(saved, source.parent, tip, current)
+    else:
+        base, pictures = recover_base(source, info)
+    if patch(base,tip) != info.get("reviewPatch", info["patch"]):
+        raise ValueError("上批起点和审阅页不一致，未重置起点")
+    pairs = []
+    assets = (pictures,current)
+    entries, keys, _ = rows(base, tip, source.name, saved["epoch"], assets, pairs, preview=False)
+    edits = batches.catalog(entries, keys)
+    prior = set(re.findall(r'data-edit="([a-f0-9]{32})"', html.split('<script type="application/json"')[0]))
+    if prior != edits.keys():
+        raise ValueError("上批修订编号已变化，请核对图件和上批审阅页。未重置起点")
+    marked = batches.mentioned(info, edits, batches.feedback(store, args.state), args.named)
+    if args.list:
+        for uid, (label, lang, a, b) in edits.items():
+            print(uid, "已点名" if uid in marked else "未点名", label, lang,
+                  json.dumps([a[:160], b[:160]], ensure_ascii=False))
+        return
+    if marked == edits.keys():
+        return {}
+    comparison, images = approved_base(base, assets, entries, keys, pairs, marked)
+    return batches.carry(tip, comparison, now, images, current)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("start", "build"))
+    parser.add_argument("action", choices=("status", "start", "build"))
     parser.add_argument("manuscript", type=Path)
     parser.add_argument("--session", type=Path, help="私有目录，缺省按手稿路径在本机用户目录中保存")
     parser.add_argument("--next", action="store_true", help="明确开启新轮次，使用新的起点")
+    parser.add_argument("--reviewed", choices=("yes","always","no"), help="上批已审完、已审完且本稿不再询问、未审完")
+    parser.add_argument("--ask-again", action="store_true", help="status 时恢复询问")
+    parser.add_argument("--named", action="append", default=[], help="用户以其他形式点名的上批修订 ID，可重复")
+    parser.add_argument("--list", action="store_true", help="status 时列出上批修订及点名情况")
+    parser.add_argument("--previous", type=Path, help="旧版本生成的上批 HTML")
     parser.add_argument("--base", choices=("HEAD", "index"), help="仅在明确指定其他基准时使用")
     parser.add_argument("--out", type=Path, help="固定 HTML 路径，默认在私有目录中")
     mode = parser.add_mutually_exclusive_group()
@@ -455,25 +540,56 @@ def main():
         project = digest(str(source))
         session = args.session or gateway.home()/project
         file = session / "round.json"
+        saved = json.loads(file.read_text(encoding="utf-8")) if file.exists() else None
+        session_page = args.previous or session/"current.page"
+        if not saved and args.action != "build" and session_page.is_file():
+            store = review.Store(session_page)
+            saved = dict(project=store.project, epoch=store.epoch, page=str(session_page))
+        if saved and saved["project"] != project:
+            raise ValueError("目录属于另一稿件")
+        if args.action != "status" and (args.list or args.ask_again):
+            raise ValueError("--list 和 --ask-again 只用于 status")
+        if args.action != "start" and (args.next or args.reviewed):
+            raise ValueError("--next 和 --reviewed 只用于 start")
+        if args.action != "build" and (args.base or args.out or args.compile or args.live or args.offline):
+            raise ValueError("生成选项只用于 build")
+        if not (args.list or args.reviewed == "no") and (args.named or args.previous or
+                                                          (args.state and args.action != "build")):
+            raise ValueError("上批记录和点名项只用于 status --list 或 start --next --reviewed no")
+        page = args.previous or (batches.last_page(session,saved) if saved and args.action != "build" else None)
+        if args.action == "status":
+            if saved and args.ask_again and saved.get("always"):
+                saved.pop("always",None)
+                save(file,json.dumps(saved,ensure_ascii=False))
+            print("first" if not saved else "open" if not page else "always" if saved.get("always") else "ask")
+            if not args.list:
+                return
+            if not saved:
+                raise ValueError("没有上批起点")
         prefix = git(source.parent, "rev-parse", "--show-prefix").strip()
         now = collect(source)
         current = graphics.files_for(source, now, None, prefix)
-        if args.action == "start":
-            if args.base or args.out or args.compile or args.state or args.live or args.offline:
-                raise ValueError("生成选项只用于 build")
-            if file.exists():
-                if not args.next:
-                    raise ValueError("当前轮次已有起点。分批出稿使用 build，明确开始下一轮才使用 start --next")
-                if json.loads(file.read_text())["project"] != project:
-                    raise ValueError("目录属于另一稿件")
-            status = git(Path(root), "rev-parse", "--verify", "--quiet", "HEAD", codes=(0, 1)).strip()
-            save(file, json.dumps(dict(project=project, epoch=secrets.token_hex(12),
-                                       head=status, start=datetime.now().isoformat(timespec="seconds"),
-                                       sources=now, graphics=graphics.encode(current)), ensure_ascii=False))
-            print("已记录本轮修改前的工作区", len(now), "个源文件")
+        if args.list:
+            previous_edits(source, saved, page, now, current, args)
             return
-        if args.next:
-            raise ValueError("--next 只能和 start 一起使用")
+        if args.action == "start":
+            if saved and not args.next:
+                raise ValueError("已有起点。同批重建用 build，新轮或新批先用 status 核对")
+            if saved and not page and not args.reviewed:
+                raise ValueError("本批已开始，未出稿前请沿用现有起点")
+            if not saved and (args.next or args.reviewed):
+                raise ValueError("首次动笔只需 start")
+            always = bool(saved and saved.get("always")) or args.reviewed == "always"
+            if saved and not (always or args.reviewed):
+                raise ValueError("先询问用户上一轮或上一批是否全部审完，再用 --reviewed always、yes 或 no")
+            carry = previous_edits(source, saved, page, now, current, args) if args.reviewed == "no" else {}
+            status = git(Path(root), "rev-parse", "--verify", "--quiet", "HEAD", codes=(0, 1)).strip()
+            save(file, json.dumps(dict(project=project, epoch=secrets.token_hex(12), always=always,
+                                       head=status, start=datetime.now().isoformat(timespec="seconds"),
+                                       sources=now, graphics=graphics.encode(current), carry=carry, page=None),
+                                  ensure_ascii=False))
+            print("已记录本批修改前的工作区", len(now), "个源文件", "含上批未点名修订" if carry else "")
+            return
         if args.base:
             before = collect(source, args.base)
             previous = graphics.files_for(source, before, args.base, prefix)
@@ -482,11 +598,11 @@ def main():
         else:
             if not file.exists():
                 raise ValueError("缺少本轮起点，请在动笔前运行 start。不可把现稿倒推为旧稿。")
-            saved = json.loads(file.read_text(encoding="utf-8"))
-            if saved["project"] != project:
-                raise ValueError("当前轮次属于另一稿件")
-            before, epoch, description = saved["sources"], saved["epoch"], "本轮修改前"
-            previous = graphics.decode(saved.get("graphics",{}),source.parent)
+            epoch, description = saved["epoch"], "本轮修改前"
+            before, previous = batches.comparison(saved, source.parent, now, current)
+            if saved.get("carry") and (before != saved["sources"] or previous != graphics.decode(saved["graphics"],source.parent)):
+                args.batch_start = saved["sources"]
+                description = "含上批未点名修订"
             if "graphics" not in saved and any(graphics.GRAPHIC.search(s) for s in before.values()):
                 raise ValueError("旧起点未保存插图，无法核定图件。请指定含旧图的 Git 版本。")
         if args.compile and source.suffix.lower() != ".tex":
@@ -506,17 +622,24 @@ def main():
         )):
             raise ValueError("出稿期间手稿或基线发生变化，请重新生成")
         page = page.replace("<head>", "<head>\n<meta " + marker + ">", 1)
+        def delivered(path):
+            if not args.base:
+                saved["page"] = str(path.resolve())
+                save(file, json.dumps(saved,ensure_ascii=False))
+
         if managed:
             with tempfile.TemporaryDirectory() as tmp:
                 internal = Path(tmp)/"review.html"
                 save(internal, page)
                 url = launch(internal)
+            delivered(gateway.home()/project/"current.page")
             if args.out:
                 save(target, '<!doctype html><meta charset="utf-8"><meta ' + marker +
                      '><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=' +
                      url + '"><a href="' + url + '">打开审阅稿</a>')
             return
         save(target, page)
+        delivered(target)
         print(target.resolve(), flush=True)
         if args.live:
             launch(target)

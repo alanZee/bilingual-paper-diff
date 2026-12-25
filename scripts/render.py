@@ -198,7 +198,8 @@ def buttons(group, options, selected):
 
 def shell(data, body, view, modes, native=False, info=None, extra=""):
     title, before, after, translation = metadata(data, "pages" if native else "rows")
-    names = {"old": "原稿", "inline": "行内修订", "block": "分块对照", "new": "修订后"}
+    original = "对照稿" if info and "reviewPatch" in info else "原稿"
+    names = {"old": original, "inline": "行内修订", "block": "分块对照", "new": "修订后"}
     views = buttons("view", [(k, name) for k, name in names.items() if k in modes], view)
     languages = buttons("lang", [("both", "双语"), ("english", "EN"), ("chinese", "中文")], "both")
     style = Path(__file__).with_name("review.css").read_text(encoding="utf-8")
@@ -221,7 +222,7 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
     proofs = ''
     if info.get("facsimile"):
         views += buttons("view", [("pages", "原排版")], view)
-        options = buttons("proof", [("proofOld","原稿"),("proofDiff","差异稿"),("proofNew","修订后稿")], "proofDiff")
+        options = buttons("proof", [("proofOld",original),("proofDiff","差异稿"),("proofNew","修订后稿")], "proofDiff")
         proofs = '<div class="group proofs" role="group" aria-label="原排版版本">'+options+'</div>'
     if info.get('single'):
         languages = '<input type="radio" name="lang" id="english" checked>'
