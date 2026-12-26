@@ -428,6 +428,12 @@ def generate(main, before, after, project, epoch, description, args, assets):
     if getattr(args, "batch_start", None) is not None:
         info["reviewPatch"] = info["patch"]
         info["patch"] = patch(args.batch_start, after)
+        # 带入上批未审项时，仅按本批前后版本提示抽查，不再生成图片预览。
+        fresh, _, fresh_meta = rows(args.batch_start, after, main.name, epoch,
+                                    (args.batch_graphics, assets[1]), [], preview=False)
+        info["changedObjects"] = changed_objects(fresh, fresh_meta)
+    else:
+        info["changedObjects"] = changed_objects(entries, meta)
     records = args.state or state_file(project, epoch)
     if args.state or records.exists():
         state = json.loads(records.read_text(encoding="utf-8"))
@@ -454,12 +460,60 @@ def generate(main, before, after, project, epoch, description, args, assets):
     return render.document(data, args.view, anchors, info, extra)
 
 
-def recover_base(source, info):
-    """A migrated private page may be the only surviving record of a legacy batch."""
-    delta = info.get("reviewPatch", info["patch"])
+def changed_objects(rows, meta):
+    """只列出发生变化的对象，供本批抽查。"""
+    objects = set()
+    for row, unit in zip(rows, meta):
+        old, new = row["en"]
+        if row.get("whole") or (old != new and graphics.GRAPHIC.search(old + new)):
+            objects.add("插图")
+        zh = row.get("zh", ("", ""))
+        if old == new and zh[0] == zh[1]:
+            continue
+        role = unit["role"].rstrip("*")
+        if role in DISPLAY:
+            objects.add("公式")
+        elif role in ("tabular", "tabularx"):
+            objects.add("表格")
+        elif role == "algorithmic":
+            objects.add("算法")
+        elif role == "caption":
+            objects.add("图表题注")
+        for pair in (row["en"], zh):
+            if pair[0] != pair[1] and any("$" in s or r"\(" in s for s in pair):
+                a,b = [[t for t in render.TOKEN.findall(s) if t.startswith(("$",r"\("))] for s in pair]
+                if a != b:
+                    objects.add("公式")
+    return sorted(objects)
+
+
+def check_page(page, project, epoch, before, now, batch_start, compiled):
+    """按出稿前选定的起点核查网页里的记录，避免错批和旧项混入。"""
+    info = review.settings(page)
+    if (info["project"], info["epoch"], info["sources"]) != (project, epoch, now):
+        raise ValueError("审阅页与本次手稿或批次不符")
+    if ("reviewPatch" in info) != (batch_start is not None):
+        raise ValueError("审阅页包含的上批修订范围不符")
+    if recover_sources(now, info["patch"]) != (before if batch_start is None else batch_start):
+        raise ValueError("网页中的 Git 差异与本次起点不符")
+    if batch_start is not None and recover_sources(now, info["reviewPatch"]) != before:
+        raise ValueError("带入上批修订的差异与对照稿不符")
+    if compiled:
+        pos = 0
+        for version in ("old", "diff", "new"):
+            start = page.find(f'<section data-proof="{version}">', pos)
+            pos = page.find("</section>", start)
+            if (start < 0 or pos < 0 or version not in info.get("indexes", {}) or
+                    page.find('<div class="page-wrap ', start, pos) < 0):
+                raise ValueError("原排版缺少有效页面，请检查三版编译结果")
+    return info.get("changedObjects", [])
+
+
+def recover_sources(sources, delta):
+    """只在临时目录中反向应用差异，不写入手稿或 Git 索引。"""
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        for name, text in info["sources"].items():
+        for name, text in sources.items():
             if filename(name) != name:
                 raise ValueError("上批文件名无效")
             path = root/name
@@ -473,6 +527,12 @@ def recover_base(source, info):
                            cwd=root, input=delta.encode(), check=True, capture_output=True)
         base = {path.relative_to(root).as_posix():path.read_bytes().decode("utf-8")
                 for path in root.rglob("*") if not path.is_symlink() and path.is_file()}
+    return base
+
+
+def recover_base(source, info):
+    """A migrated private page may be the only surviving record of a legacy batch."""
+    base = recover_sources(info["sources"], info.get("reviewPatch", info["patch"]))
     pictures = graphics.files_for(source,base,None,"")
     return base, pictures
 
@@ -608,9 +668,11 @@ def main():
                 raise ValueError("缺少本轮起点，请在动笔前运行 start。不可把现稿倒推为旧稿。")
             epoch, description = saved["epoch"], "本轮修改前"
             before, previous = batches.comparison(saved, source.parent, now, current)
-            if saved.get("carry") and (before != saved["sources"] or previous != graphics.decode(saved["graphics"],source.parent)):
-                args.batch_start = saved["sources"]
-                description = "含上批未点名修订"
+            if saved.get("carry"):
+                args.batch_graphics = graphics.decode(saved["graphics"], source.parent)
+                if before != saved["sources"] or previous != args.batch_graphics:
+                    args.batch_start = saved["sources"]
+                    description = "含上批未点名修订"
             if "graphics" not in saved and any(graphics.GRAPHIC.search(s) for s in before.values()):
                 raise ValueError("旧起点未保存插图，无法核定图件。请指定含旧图的 Git 版本。")
         if args.compile and source.suffix.lower() != ".tex":
@@ -626,6 +688,7 @@ def main():
         ):
             raise ValueError("只能更新本稿生成的 HTML，请指定其他输出位置")
         page = generate(source, before, now, project, epoch, description, args, (previous,current))
+        special = check_page(page, project, epoch, before, now, getattr(args, "batch_start", None), args.compile)
         if current != graphics.files_for(source, now, None, prefix):
             raise ValueError("出稿期间插图发生变化，请重新生成")
         if now != collect(source) or (args.base and (
@@ -648,12 +711,17 @@ def main():
                 save(target, '<!doctype html><meta charset="utf-8"><meta ' + marker +
                      '><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=' +
                      url + '"><a href="' + url + '">打开审阅稿</a>')
-            return
-        save(target, page)
-        delivered(target)
-        print(target.resolve(), flush=True)
-        if args.live:
-            launch(target)
+        else:
+            save(target, page)
+            if args.live:
+                launch(target)
+            delivered(target)
+            print(target.resolve(), flush=True)
+        print("自动核验通过 ·", len(now), "个源文件 ·", description, "→ 当前工作区 ·",
+              "三版编译通过" if args.compile else "未请求原排版编译", "·",
+              "本机链接版本一致" if managed or args.live else "离线文件")
+        if special:
+            print("按改动抽查 ·", "、".join(special))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.error(str(error))
 

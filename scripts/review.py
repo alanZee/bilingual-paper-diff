@@ -235,6 +235,19 @@ class Handler(BaseHTTPRequestHandler):
         self.store, self.version = self.server.store, None
         return self.headers.get("Host") == self.server.host and self.path == self.server.route + suffix
 
+    def do_HEAD(self):
+        if not self.allowed(""):
+            return self.reply(404)
+        try:
+            source = self.store.source(self.version)
+            version = self.version or sha256(source.encode()).hexdigest()
+        except (OSError, ValueError, KeyError):
+            return self.reply(409)
+        self.send_response(200)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", f'"{version}"')
+        self.end_headers()
+
     def do_GET(self):
         if self.allowed("ready"):
             return self.reply(200, "ready")
@@ -314,9 +327,27 @@ def serve(store):
             server.handle_request()
 
 
+def check_link(url, version):
+    """仅向本机固定入口核验当前版本，不下载或写入批注。"""
+    match = re.fullmatch(r"http://127\.0\.0\.1:(\d+)(/[a-zA-Z0-9_/-]+/)", url)
+    if not match:
+        raise ValueError("审阅链接格式不正确")
+    conn = HTTPConnection(HOST, int(match[1]), timeout=12)
+    try:
+        conn.request("HEAD", match[2])
+        response = conn.getresponse()
+        if response.status != 200 or response.getheader("ETag") != f'"{version}"':
+            raise ValueError(f"本机审阅页不可用或与本次出稿不符（HTTP {response.status}）")
+    except (OSError, HTTPException) as error:
+        raise ValueError("本机审阅链接验证失败，请检查本机服务") from error
+    finally:
+        conn.close()
+
+
 def launch(page, imported=None, foreground=False, selection=None):
     import gateway
     if not foreground and not gateway.installed():
+        expected = sha256(page.read_text(encoding="utf-8").encode()).hexdigest()
         cmd = [sys.executable, str(Path(__file__).resolve()), "serve", str(page), "--foreground"]
         if imported:
             cmd.extend(["--import-state", str(imported)])
@@ -326,6 +357,7 @@ def launch(page, imported=None, foreground=False, selection=None):
             url = proc.stdout.readline().strip()
             if not url.startswith("http://127.0.0.1:"):
                 raise ValueError(url + proc.stdout.read())
+            check_link(url, expected)
             print(url, flush=True)
             print("本机审阅记录", Store(page).path)
             return
@@ -337,8 +369,9 @@ def launch(page, imported=None, foreground=False, selection=None):
         store.write(store.embedded or store.read())
     if gateway.installed():
         port = gateway.port_number()
-        route, _ = gateway.publish(store, store.source(), selection)
+        route, version = gateway.publish(store, store.source(), selection)
         url = f"http://{HOST}:{port}{route}"
+        check_link(url, version)
         print(url, flush=True)
         return url
     serve(store)

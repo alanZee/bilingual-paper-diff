@@ -53,7 +53,8 @@ class Batch(unittest.TestCase):
         from unittest.mock import patch
         with patch.dict(os.environ, BILINGUAL_REVIEW_HOME=str(self.home)), \
              patch.object(gateway, 'installed', return_value=True), \
-             patch.object(gateway, 'port_number', return_value=50001):
+             patch.object(gateway, 'port_number', return_value=50001), \
+             patch.object(review, 'check_link') as probe:
             def run(verb, *args):
                 import manuscript
                 with redirect_stdout(StringIO()), patch.object(sys, 'argv', ['manuscript', verb, str(self.entry), *args]):
@@ -64,6 +65,7 @@ class Batch(unittest.TestCase):
             run('build')
             link = gateway.resolve(self.entry)
             first, version = gateway.current(link)
+            probe.assert_called_once_with('http://127.0.0.1:50001'+link, version)
             self.assertNotIn('id="batchSelect"', first.html(version))
             state = first.read()
             run('start', '--next', '--reviewed', 'no', '--batch-list', '6')
@@ -214,9 +216,21 @@ class Batch(unittest.TestCase):
         body = self.build()
         self.assertIn('class="graphic-pair"', body)
         self.assertEqual(set(self.ids), {"11"})
+        self.assertEqual(self.info["changedObjects"], [])
         color("blue")
         body = self.build()
+        self.assertEqual(self.info["changedObjects"], ["插图"])
         self.assertIn('class="graphic-pair"', body)
+
+    def test_carried_formula_does_not_trigger_repeat_check(self):
+        self.entry.write_text("First sentence.\n\n\\[x=1\\]\n")
+        self.cli("start")
+        self.build("First sentence.\n\n\\[x=2\\]\n")
+        self.assertEqual(self.info["changedObjects"], ["公式"])
+        self.next("no")
+        self.build("New sentence.\n\n\\[x=2\\]\n")
+        self.assertIn("reviewPatch", self.info)
+        self.assertEqual(self.info["changedObjects"], [])
 
     def test_mixed_add_delete_and_one_comment(self):
         a = "Header.\n\nRed only.\n\nGreen only.\n\nFooter.\n"
