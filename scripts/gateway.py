@@ -99,6 +99,26 @@ def versions(item):
     return {}
 
 
+def entries(item):
+    """Keep original routes live, even after a mixed version has been split."""
+    extra = item.get("rounds", {})
+    if any(not re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*(?:-all)?", k) for k in extra):
+        raise ValueError("分批列表中的轮次编号无效")
+    return {**versions(item), **extra}
+
+
+def round_key(item, number, iteration=1, original=False, total=False):
+    key = f"{number}-{iteration}" + ("-all" if total else "")
+    if not original and (key in item.get("rounds", {}) or iteration != 1 or total):
+        return key
+    return number
+
+
+def sort_key(key):
+    parts = str(key).split("-")
+    return (int(parts[0]), int(parts[1]) if len(parts)>1 else 1, -len(parts))
+
+
 def check_batch(item, epoch, number):
     if not item or item["epoch"] != epoch:
         raise ValueError("本机入口与上批不符，无法分批展示")
@@ -121,6 +141,26 @@ def prepare_batch(root, project, epoch, number):
     return dict(number=number, previous=epoch)
 
 
+def mark_batches(source, numbers, reviewed, iteration=1):
+    """Record only an explicit decision about complete batches, never individual edits."""
+    project = sha256(str(source.resolve()).encode()).hexdigest()[:24]
+    folder = storage.session(storage.root_for(source), project)
+    config = folder / "active.json"
+    if not config.is_file() or config.is_symlink():
+        raise ValueError("此手稿尚无已发布的分批审阅页")
+    with review.locked(folder):
+        item = json.loads(config.read_text(encoding="utf-8"))
+        listed = entries(item)
+        keys = [round_key(item,n,iteration) for n in numbers]
+        missing = set(keys) - listed.keys()
+        if missing:
+            raise ValueError("列表中没有以下批次，未作更改 " + ", ".join(map(str,sorted(missing,key=str))))
+        marked = set(item.get("reviewedEpochs", ()))
+        targets = {listed[n]["epoch"] for n in keys}
+        item["reviewedEpochs"] = sorted(marked | targets if reviewed else marked - targets)
+        review.save(config, json.dumps(item))
+
+
 def publish(store, page, selection=None):
     folder = store.path.parent.parent
     with review.locked(folder):
@@ -138,6 +178,8 @@ def publish(store, page, selection=None):
         batch = os.environ.get("BILINGUAL_REVIEW_BATCH")
         feedback = os.environ.get("BILINGUAL_REVIEW_FEEDBACK")
         if same and batches:
+            if f"{selected}-1" in old.get("rounds", {}):
+                raise ValueError("该混合批次已拆分，不能覆盖原始版本")
             if batches[selected].get("feedback"):
                 entry["feedback"] = True
         elif not same and (selection or batch or feedback):
@@ -168,13 +210,19 @@ def publish(store, page, selection=None):
         if batches:
             batches[selected] = entry
             record.update(selected=selected, batches=batches)
+            if old.get("rounds"):
+                record["rounds"] = old["rounds"]
+            # Carry only explicitly reviewed versions, never a reused batch number.
+            kept = set(old.get("reviewedEpochs", ())) & {b["epoch"] for b in entries(record).values()}
+            if kept:
+                record["reviewedEpochs"] = sorted(kept)
         review.save(copy, page)
         review.save(config, json.dumps(record))
     return f"/{store.project}/{token}/", version
 
 
 def current(root, route):
-    match = re.fullmatch(r"/([0-9a-f]{24})/([a-zA-Z0-9_-]{32})/(?:([1-9][0-9]*)/)?", route)
+    match = re.fullmatch(r"/([0-9a-f]{24})/([a-zA-Z0-9_-]{32})/(?:([1-9][0-9]*(?:-[1-9][0-9]*(?:-all)?)?)/)?", route)
     if not match:
         return
     project, token, batch = match.groups()
@@ -185,29 +233,42 @@ def current(root, route):
         return
     if not secrets.compare_digest(item["token"], token):
         return
-    batches = versions(item)
+    batches = entries(item)
     selected = selected_number(item)
     page = folder/"current.page"
-    number = selected
+    number = round_key(item,selected) if selected else None
+    reviewed = set(item.get("reviewedEpochs", ()))
     if batch:
         number = next((n for n in batches if str(n) == batch), None)
         if number is None:
             return
-        if number != selected:
-            item = batches[number]
-            page = review.state_file(project, item["epoch"], root).parent / "review.page"
+    if number is not None and number != selected:
+        item = batches[number]
+        page = review.state_file(project, item["epoch"], root).parent / "review.page"
     store = review.Store.bound(page, project, item["epoch"], item["page_id"], root)
     if batches:
         if not batch:
             store.versions = {entry["version"]: n for n, entry in batches.items()}
         store.choices = []
         prefix = "../" if batch else ""
-        for n in sorted(batches, reverse=True):
+        for n in sorted(batches, key=sort_key, reverse=True):
             label = "批注处理新增差异" if batches[n].get("feedback") else "新增差异"
             url = "./" if n == number else f"{prefix}{n}/"
             if n == selected and number != selected and batches[n].get("feedback"):
                 url = "../"
-            store.choices.append((f"第 {n} 批 · {label}", url))
+            raw = isinstance(n, int) and f"{n}-1" in batches
+            done = batches[n]["epoch"] in reviewed
+            if raw:
+                title = f"第 {n} 批 · 原始混合稿（已拆分）"
+            elif isinstance(n, str):
+                batch_no, iteration, *_ = n.split("-")
+                scope = "全部差异" if n.endswith("-all") else "新增差异"
+                title = f"第 {batch_no} 批第 {iteration} 轮 · {scope}"
+            elif f"{n}-2" in batches:
+                title = f"第 {n} 批第 1 轮 · {label}"
+            else:
+                title = f"第 {n} 批 · {label}"
+            store.choices.append((title + ("（已审查）" if done else ""), url, done or raw))
     return store, item["version"]
 
 

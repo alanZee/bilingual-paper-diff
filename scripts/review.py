@@ -178,15 +178,69 @@ class Store:
             raise ValueError("无法识别此版本的审阅脚本")
         sync = Path(__file__).with_name("sync.js").read_text(encoding="utf-8")
         if hasattr(self, "choices"):
-            options = "".join(f'<option value="{url}"{" selected" if url=="./" else ""}>{label}</option>'
-                              for label, url in self.choices)
+            options = "".join(f'<option value="{url}"{" data-reviewed" if done else ""}'
+                              f'{" selected" if url=="./" else ""}>{label}</option>'
+                              for label, url, done in self.choices)
+            controls = (
+                '<div class="batchTools"><button id="hideReviewed" type="button" '
+                'role="switch" aria-checked="true" aria-controls="batchSelect">'
+                '隐藏已审查版本</button>'
+                '<select id="batchSelect" aria-label="选择修订批次">' + options + '</select></div>')
             head = re.sub(r'(<nav\b[^>]*>\s*)<strong>.*?</strong>',
-                          lambda m: m[1] + '<select id="batchSelect" aria-label="选择修订批次" '
-                          'style="max-width:100%;border:1px solid #b4cbd0;border-radius:7px;padding:7px;'
-                          'font:600 14px var(--sans);color:#174d5b;background:white;cursor:pointer">'
-                          + options + '</select>', head, count=1)
+                          lambda m: m[1] + controls, head, count=1)
+            # Inject styles on the server so archived pages get the control too.
+            head = head.replace("</head>", """<style>
+.batchTools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%}
+#hideReviewed{display:flex;align-items:center;gap:6px;padding:6px 3px;border:0;
+  background:transparent;font-size:13px;font-weight:500}
+#hideReviewed::before{content:"";width:30px;height:18px;border-radius:12px;
+  background:radial-gradient(circle at 9px 50%,white 6px,transparent 7px) #74878e}
+#hideReviewed[aria-checked=true]::before{
+  background:radial-gradient(circle at 21px 50%,white 6px,transparent 7px) #174d5b}
+#batchSelect{max-width:100%;min-width:0;border:1px solid #b4cbd0;border-radius:7px;
+  padding:7px;font:600 14px var(--sans);color:#174d5b;background:white;cursor:pointer}
+#batchSelect:disabled{cursor:default;color:#51616c}
+@media(max-width:1290px){
+  nav{column-gap:7px;padding-inline:1.5vw}
+  nav .group label{padding-inline:7px}
+  #batchSelect{font-size:13px;padding:7px 4px}
+  nav .jump{gap:5px}
+}
+</style></head>""", 1)
             sync += """
   const batchSelect = document.querySelector('#batchSelect');
+  const hideReviewed = document.querySelector('#hideReviewed');
+  if (batchSelect && hideReviewed) {
+    const all = Array.from(batchSelect.options);
+    const current = all.find(o => o.value === './');
+    const filterKey = 'paper-review.showReviewed.' + config.project;
+    function filterBatches(hide) {
+      hideReviewed.setAttribute('aria-checked', String(hide));
+      const visible = all.filter(o => !hide || !o.hasAttribute('data-reviewed'));
+      batchSelect.replaceChildren(...visible);
+      batchSelect.disabled = !visible.length;
+      // Filtering cannot discard a draft or silently change the displayed manuscript.
+      if (!visible.includes(current)) {
+        const message = visible.length ? current.text.split(' · ')[0] + ' · 选择待审批次' : '全部版本已审查';
+        const placeholder = new Option(message, './', true, true);
+        placeholder.disabled = placeholder.hidden = true;
+        batchSelect.prepend(placeholder);
+      }
+      batchSelect.value = './';
+    }
+    function restoreFilter() {
+      let hide = true;
+      try { hide = sessionStorage.getItem(filterKey) !== '1'; } catch {}
+      filterBatches(hide);
+    }
+    restoreFilter();
+    window.addEventListener('pageshow', restoreFilter);
+    hideReviewed.addEventListener('click', () => {
+      const hide = hideReviewed.getAttribute('aria-checked') !== 'true';
+      filterBatches(hide);
+      try { sessionStorage.setItem(filterKey, hide ? '0' : '1'); } catch {}
+    });
+  }
   batchSelect?.addEventListener('change', () => {
     const url = batchSelect.value;
     batchSelect.value = './';
@@ -388,16 +442,32 @@ def launch(page, imported=None, foreground=False, selection=None, source=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("serve", "read", "link"))
+    parser.add_argument("action", choices=("serve", "read", "link", "mark-reviewed", "mark-pending"))
     parser.add_argument("page", type=Path)
     parser.add_argument("--import-state", type=Path, help="首次迁入旧页导出的记录")
     parser.add_argument("--manuscript", type=Path, help="独立 HTML 所对应的项目手稿")
     parser.add_argument("--foreground", action="store_true", help="前台运行，Ctrl-C 停止")
-    parser.add_argument("--batch", type=int, help="按列表编号读取该批的审阅记录")
+    parser.add_argument("--round", type=int, default=1, help="第几轮，默认第 1 轮")
+    parser.add_argument("--original", action="store_true", help="读取拆分前的原始批次")
+    parser.add_argument("--total", action="store_true", help="读取该轮的全部差异")
+    parser.add_argument("--batch", type=int, nargs="+", help="读取单批记录或标记一个或多个批次")
     args = parser.parse_args()
-    if args.batch is not None and (args.action != "read" or args.page.suffix.lower() not in (".tex", ".md", ".txt")):
-        parser.error("--batch 只用于 read 手稿入口")
+    marking = args.action in ("mark-reviewed", "mark-pending")
+    if args.round < 1 or (args.round != 1 and not args.batch):
+        parser.error("请指定 --batch 和正整数轮次")
+    if (args.original or args.total) and (marking or not args.batch or args.original and (args.total or args.round != 1)):
+        parser.error("原始批次和全部差异只能分别读取")
+    if marking and (not args.batch or args.foreground or args.import_state or args.manuscript):
+        parser.error("用手稿路径和 --batch 指定要标记的批次")
+    if args.batch and (args.page.suffix.lower() not in (".tex", ".md", ".txt")
+                       or not marking and (args.action != "read" or len(args.batch) != 1)):
+        parser.error("--batch 仅用于按手稿读取一批或标记多个批次")
     try:
+        if marking:
+            import gateway
+            gateway.mark_batches(args.page, args.batch, args.action == "mark-reviewed", args.round)
+            print("已标为已审查" if args.action == "mark-reviewed" else "已恢复为待审", *args.batch, "第", args.round, "轮")
+            return
         if args.manuscript and (args.action == "link" or args.page.suffix.lower() not in (".html", ".htm")):
             raise ValueError("--manuscript 仅用于独立 HTML")
         if args.action == "link":
@@ -409,7 +479,10 @@ def main():
                 import gateway
                 route = gateway.resolve(args.page)
                 if args.batch is not None:
-                    route += f"{args.batch}/"
+                    folder = storage.session(storage.root_for(args.page), route.split("/")[1])
+                    item = json.loads((folder/"active.json").read_text())
+                    number = gateway.round_key(item,args.batch[0],args.round,args.original,args.total)
+                    route += f"{number}/"
                 active = gateway.current(storage.root_for(args.page), route)
                 if active is None:
                     raise ValueError("本机入口未提供该批次")

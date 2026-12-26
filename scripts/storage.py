@@ -65,7 +65,7 @@ def prune(folder, project, version):
             item = json.loads((folder / "active.json").read_text(encoding="utf-8"))
             if item["version"] != version:
                 return 0
-            listed = gateway.versions(item)
+            listed = gateway.entries(item)
             if "batches" in item and "selected" not in item:
                 raise ValueError("分批清单不完整")
             if "selected" in item:

@@ -141,6 +141,10 @@ def carry(tip, comparison, now, images, current):
 def comparison(saved, root, now, current):
     before = saved["sources"].copy()
     images = graphics.decode(saved.get("graphics", {}), root)
+    if saved.get("increment"):
+        inc = saved["increment"]
+        images.update(graphics.decode(inc["graphics"],root))
+        return inc["sources"].copy(), {k:images[k] for k in inc["images"]}
     extra = saved.get("carry", {})
     for name, spans in extra.get("changes", {}).items():
         source = before.get(name, "")

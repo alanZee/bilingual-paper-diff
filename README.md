@@ -143,6 +143,37 @@ python3 scripts/review.py read /project/main.tex --batch 5
 - 分批查看时 `--reviewed no` 保留上批入口，各批差异互相独立。若上批已合并更早的待审修改，不能直接作为单批新增差异使用。请从独立出稿的批次开始。
 - 结束分批查看后，下一批 `start` 省去 `--batch-list` 即可恢复常规规则。请先处理仍在审的各批反馈，普通新稿发布后不再提供旧批入口。
 
+### 隐藏已审查版本与多轮审阅
+
+开启分批查看后，左上角的“隐藏已审查版本”开关默认打开。关闭可找回已审轮次和被拆分取代的原始混合稿。开关只筛选列表，不切走当前正文，不修改批准或批注。在同一标签页内切换版本时保留开关选择。刷新可获取最新列表。全部审完后仍可关闭开关查看历史。
+
+只有作者明确确认某轮已审完，才用 `mark-reviewed` 标记。聊天批注、无批注、逐项批准或换批均不自动标记整轮。省略 `--round` 时只指第 1 轮。标记按手稿和轮次隔离，反悔可用 `mark-pending`。命令不修改起点、不出稿。
+
+```bash
+python3 scripts/review.py mark-reviewed /project/main.tex --batch 2 3 --round 1
+python3 scripts/review.py mark-pending /project/main.tex --batch 2 --round 1
+python3 scripts/review.py read /project/main.tex --batch 2 --round 2
+```
+
+每轮**新增差异**只比对该轮开始和结束时的文件。**全部差异**需独立提供仅含本批修改的完整对照基线，不能将中间其他批的修改计入本批。只有明确要求才用 `rounds.py add … --total` 加入累计入口，另传 `--before` 和 `--after`。后者必须与已添加的该轮终稿一致。读取时用 `review.py read … --batch N --round R --total`。
+
+**拆分示例**　已发布的第 4 批混入第 2 批第 2 轮修改。第 5 批已按 `--batch-list 5` 记录起点，且与原第 4 批终稿相同。请先核对独立材料中每处修改的归属，包括同名图片的内容。各输入目录的入口文件名须相同，带齐静态引用的源文件和图片。只对可信输入使用编译选项。
+
+```bash
+# 原始第 4 批起点 → 只处理第 2 批反馈后的中间稿 → 原始第 4 批终点
+python3 scripts/rounds.py split /project/main.tex --batch 4 --first 2.2 --before /old/main.tex --middle /second-round/main.tex --compile pdflatex
+
+# 在第 5 批原起点之后先完成第 3 批第 2 轮，单独发布
+python3 scripts/rounds.py add /project/main.tex --version 3.2 --from-start --after /third-round/main.tex --compile pdflatex
+
+# 在上述中间稿基础上完成第 5 批，首次出稿只展示该轮之后的改动
+python3 scripts/manuscript.py build /project/main.tex --after-round 3.2 --live --compile pdflatex
+```
+
+`split` 对照原始网页保存的 Git 差异核验起止源码。若当前批起点与原版终点不同，显式提供 `--after /original-end/main.tex`。两份独立页面均生成后才更新列表。`review.py read … --batch 4` 读取拆分后的第 4 批，加 `--original` 读取混合版本。原页的批准和批注仍在原位置，不自动分派给新页面。
+
+`--from-start` 仅用于已经开启但尚未出稿的分批修订。保留该中间目录直到随后的 `build --after-round` 成功，工具核对中间稿及图片并记录展示基准，保留原始起点。同批重建可直接 `build`。无需重新 `start`。若只需补充一轮历史增量，可用 `rounds.py add … --version N.R --before … --after …`。已有编号不可覆盖。每轮独立网页会占用存储空间，结束分批展示后按项目内存储规则清理。
+
 ### 正文、翻译与原排版
 
 支持 `.tex`、基本 Markdown 和纯文本。LaTeX 按引用顺序展开主稿目录内的静态 `\input{...}` 和 `\include{...}`。段后的 `% 中文：译文` 显示在右侧。单独成行的 TODO、NOTE、FIXME 和常见排版注释（如 `% \emph{...}`）不截断段落与译文的对应关系。空行和被注释的普通正文仍分隔段落。正文缺译留空。标题缺译时，中文栏沿用原题，包括无编号的章节和段落小标题。两栏共享同一处修订及批准记录。全文无译文时单栏显示。生成器不调用翻译服务。起点也保存静态引用的本地插图。替换同名文件后，图件也会进入待审。文献库、样式文件等仍取编译时的本地版本。动态宏、条件编译和重复引入同一文件不属于自动展开范围。

@@ -55,7 +55,7 @@ def filename(name):
 
 def collect(main, base=None):
     root, files = main.parent, {}
-    prefix = git(root, "rev-parse", "--show-prefix").strip()
+    prefix = git(root, "rev-parse", "--show-prefix").strip() if base else ""
 
     def read(name, parents):
         if name in parents:
@@ -579,6 +579,7 @@ def main():
     parser.add_argument("--next", action="store_true", help="明确开启新轮次，使用新的起点")
     parser.add_argument("--reviewed", choices=("yes","always","no"), help="上批已审完、已审完且本稿不再询问、未审完")
     parser.add_argument("--batch-list", type=int, metavar="N", help="本机分批展示，N 是即将开始的批次编号，仅用于 start --next")
+    parser.add_argument("--after-round", help="只展示指定前置轮次后的新增差异，如 7.2")
     parser.add_argument("--ask-again", action="store_true", help="status 时恢复询问")
     parser.add_argument("--named", action="append", default=[], help="用户以其他形式点名的上批修订 ID，可重复")
     parser.add_argument("--list", action="store_true", help="status 时列出上批修订及点名情况")
@@ -604,6 +605,8 @@ def main():
             raise ValueError("--batch-list 仅配合 start --next，分批展示不合并旧修订")
         if args.action != "start" and (args.next or args.reviewed):
             raise ValueError("--next 和 --reviewed 只用于 start")
+        if args.after_round and (args.action!="build" or args.base or args.offline):
+            raise ValueError("--after-round 仅用于本批分批出稿")
         if args.action != "build" and (args.base or args.out or args.compile or args.live or args.offline):
             raise ValueError("生成选项只用于 build")
         if not (args.list or args.reviewed == "no") and (args.named or args.previous or
@@ -667,6 +670,9 @@ def main():
             if not file.exists():
                 raise ValueError("缺少本轮起点，请在动笔前运行 start。不可把现稿倒推为旧稿。")
             epoch, description = saved["epoch"], "本轮修改前"
+            if args.after_round or saved.get("selection"):
+                from rounds import increment
+                increment(source, saved, session, args.after_round)
             before, previous = batches.comparison(saved, source.parent, now, current)
             if saved.get("carry"):
                 args.batch_graphics = graphics.decode(saved["graphics"], source.parent)
