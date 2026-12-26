@@ -19,6 +19,7 @@ import graphics
 from objects import DISPLAY, math_key
 from review import launch, save, state_file
 import gateway
+import storage
 
 
 def digest(value):
@@ -573,9 +574,9 @@ def previous_edits(source, saved, page, now, current, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "start", "build"))
+    parser.add_argument("action", choices=("status", "start", "build", "migrate"))
     parser.add_argument("manuscript", type=Path)
-    parser.add_argument("--session", type=Path, help="私有目录，缺省按手稿路径在本机用户目录中保存")
+    parser.add_argument("--session", type=Path, help="兼容旧会话，缺省保存在项目 .bilingual-paper-diff/ 中")
     parser.add_argument("--next", action="store_true", help="明确开启新轮次，使用新的起点")
     parser.add_argument("--reviewed", choices=("yes","always","no"), help="上批已审完、已审完且本稿不再询问、未审完")
     parser.add_argument("--batch-list", type=int, metavar="N", help="本机分批展示，N 是即将开始的批次编号，仅用于 start --next")
@@ -599,15 +600,6 @@ def main():
             raise ValueError("需要 .tex、.md 或 .txt 手稿")
         root = git(source.parent, "rev-parse", "--show-toplevel").strip()
         project = digest(str(source))
-        session = args.session or gateway.home()/project
-        file = session / "round.json"
-        saved = json.loads(file.read_text(encoding="utf-8")) if file.exists() else None
-        session_page = args.previous or session/"current.page"
-        if not saved and args.action != "build" and session_page.is_file():
-            store = review.Store(session_page)
-            saved = dict(project=store.project, epoch=store.epoch, page=str(session_page))
-        if saved and saved["project"] != project:
-            raise ValueError("目录属于另一稿件")
         if args.action != "status" and (args.list or args.ask_again):
             raise ValueError("--list 和 --ask-again 只用于 status")
         if args.batch_list is not None and (not args.next or args.previous or args.state or args.named):
@@ -619,6 +611,29 @@ def main():
         if not (args.list or args.reviewed == "no") and (args.named or args.previous or
                                                           (args.state and args.action != "build")):
             raise ValueError("上批记录和点名项只用于 status --list 或 start --next --reviewed no")
+        if args.action == "migrate" and args.session:
+            raise ValueError("迁移仅用于默认存储位置")
+        session = args.session or storage.session(Path(root), gateway.home(), project, args.action)
+        if args.action == "migrate":
+            freed = 0
+            if (session / "active.json").exists() and gateway.installed():
+                route = gateway.resolve(source)
+                url = f"http://{review.HOST}:{gateway.port_number()}{route}"
+                active = json.loads((session / "active.json").read_text(encoding="utf-8"))
+                review.check_link(url, active["version"])
+                for number, item in gateway.versions(active).items():
+                    review.check_link(f"{url}{number}/", item["version"])
+                freed = storage.prune(session, project, active["version"])
+            print(session, f"已释放 {freed / 2**20:.1f} MiB")
+            return
+        file = session / "round.json"
+        saved = json.loads(file.read_text(encoding="utf-8")) if file.exists() else None
+        session_page = args.previous or session/"current.page"
+        if not saved and args.action != "build" and session_page.is_file():
+            store = review.Store(session_page)
+            saved = dict(project=store.project, epoch=store.epoch, page=str(session_page))
+        if saved and saved["project"] != project:
+            raise ValueError("目录属于另一稿件")
         page = args.previous or (batches.last_page(session,saved) if saved and args.action != "build" else None)
         if args.action == "status":
             if saved and args.ask_again and saved.get("always"):
@@ -707,6 +722,8 @@ def main():
                 save(internal, page)
                 url = launch(internal, selection=selection)
             delivered(gateway.home()/project/"current.page")
+            if not args.session:
+                storage.prune(session, project, sha256(page.encode()).hexdigest())
             if args.out:
                 save(target, '<!doctype html><meta charset="utf-8"><meta ' + marker +
                      '><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=' +

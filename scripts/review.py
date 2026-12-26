@@ -61,10 +61,13 @@ def locked(folder):
 
 def settings(page):
     marker = '<script type="application/json" id="settings">'
+    end = "</script>"
+    if not isinstance(page, str):  # read metadata directly from a mapped archive
+        marker, end = marker.encode(), end.encode()
     start = page.rfind(marker)
-    if start < 0:
+    if start < 0 or (stop := page.find(end, start)) < 0:
         raise ValueError("此文件没有交互审阅信息")
-    return json.loads(page[start + len(marker):page.index("</script>", start)])
+    return json.loads(page[start + len(marker):stop])
 
 
 def script_hash(script):

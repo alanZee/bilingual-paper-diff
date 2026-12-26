@@ -52,6 +52,24 @@ python3 scripts/review.py read /project/main.tex
 
 起点包括当时已暂存、未暂存和已被引用的新文件内容。生成时重新读取磁盘上的全文，使用 Git 比较前后两套源文件，并将差异按段落、字词标记。中途暂存或提交不会自行重置起点。**没有事前记录就无法还原当时未提交的内容。** 只有明确需要与提交或暂存区比较时，才用 `build … --base HEAD` 或 `build … --base index`。
 
+### 项目内存储
+
+同一 Git 工作树的审阅数据集中在根目录 `.bilingual-paper-diff/` 下。每篇手稿按入口文件的绝对路径分配独立子目录。用默认命令出稿即可，无需手动创建或整理目录。
+
+| 内容 | 存放位置与保留方式 |
+|---|---|
+| 本批起点及所引用的插图 | `round.json` 随下批起点更新 |
+| 本机审阅入口 | `active.json` 和 `current.page` 随出稿更新 |
+| 分批查看的历史网页 | `<轮次标识>/review.page` 仅保留分批列表仍需访问的版本 |
+| 批注、批准、拒绝及撤销记录 | `<轮次标识>/review-state.json` 长期保留，清理旧网页不会删除 |
+| LaTeX 编译和差异计算的中间文件 | 在系统临时目录中生成，任务结束后自动清理 |
+
+默认的本机服务发布新稿并核验链接后，按该稿的最新分批列表清理已退出列表的旧网页。旧网页清理后无法还原其原排版，仍需逐版查看时请保持分批列表开启。清理范围仅限能核实归属的历史网页。清单异常或链接核验失败时暂停清理。独立导出的 HTML、PDF、手动备份和其他项目文件不参与自动清理。
+
+**旧稿迁移。** 使用默认存储时，首次 `start` 或 `build` 自动接入项目目录。也可用 `python3 scripts/manuscript.py migrate /project/main.tex` 在不换批、不重新出稿的情况下迁移并校验本机审阅链接。原用户目录 `~/.local/state/bilingual-paper-diff/` 下为该手稿保留目录链接，已打开的网页仍可保存反馈。需要文件系统支持目录符号链接。已有数据的自动切换需要同卷、支持原子交换的 macOS 或 Linux 文件系统。遇到新旧数据冲突、跨卷或平台不支持时，保留原数据并提示，禁止直接覆盖。
+
+**保护反馈。** 专用目录自带 `.gitignore`。勿将它强制加入 Git 或包含在对外压缩包中。删除项目、清理被 Git 忽略的文件（如 `git clean -fdx`）也会删除审阅记录。重新克隆不会自动带回记录。移动项目前请保留该目录，入口路径变化时需重新关联原稿。
+
 ### 出稿验收
 
 **使用者不得擅自修改本技能。**
@@ -97,7 +115,7 @@ python3 scripts/manuscript.py start /project/main.tex --next --reviewed no
 |---|---|
 | `--live` | 使用本机自动保存。macOS 已启用按需服务时为默认方式 |
 | `--offline` | 仅生成独立文件，默认名为 `review-offline.html`。也可在本机入口点“导出 HTML” |
-| `--session DIR` | 每次指向同一私有目录。默认按手稿入口路径区分，位于 `~/.local/state/bilingual-paper-diff/` |
+| `--session DIR` | 仅兼容已有自定义会话。新稿省略此选项，使用项目目录 |
 | `--out FILE.html` | 按需模式下生成跳转到同一私有链接的快捷方式。离线模式下指定副本路径 |
 | `--view block` | 默认打开分块对照，仍可切换到行内修订 |
 | `--state review-state.json` | 带入该手稿从浏览器导出的批注和批准 |
@@ -166,11 +184,13 @@ python3 scripts/review.py serve /path/to/review.html --import-state /path/to/rev
 
 仅为自己信任的审阅页启动服务。每个链接只提供指定的 HTML 和本轮审阅记录的同步功能，监听 `127.0.0.1`，不共享所在目录。链接仅供本机私用。仅兼容方式的临时服务会在无活动 12 小时后退出。需要时重新运行 `serve`，也可用 `serve … --foreground` 在前台启动后按 Ctrl+C 停止。旧离线页中尚未导出的批注需要从原浏览器迁入一次。
 
-记录文件默认位于 `~/.local/state/bilingual-paper-diff/<project>/<epoch>/review-state.json`，服务退出后仍可读取。相同稿件和轮次共享记录，缺少轮次标记的旧页按文件路径隔离。请勿用同一路径覆盖无轮次标记的其他稿件。可用环境变量 `BILINGUAL_REVIEW_HOME` 指定私有记录根目录，启动、出稿和读取时须一致。每次保存按条目合并，保留删除与撤销标记。读取时跳过 `deleted: true`，批准仅认 `yes: true`。不会将批注自动写入手稿或上传到 Git。
+项目记录位于 `.bilingual-paper-diff/<稿件标识>/<轮次标识>/review-state.json`，服务退出后仍可读取。相同稿件和轮次共享记录，缺少轮次标记的旧页按文件路径隔离。请勿用同一路径覆盖无轮次标记的其他稿件。可用环境变量 `BILINGUAL_REVIEW_HOME` 指定本机服务的入口目录，启动、出稿和读取时须一致。没有关联项目的独立旧网页仍在该入口目录中保存反馈。每次保存按条目合并，保留删除与撤销标记。读取时跳过 `deleted: true`，批准仅认 `yes: true`。不会将批注自动写入手稿或上传到 Git。
 
 **隐私**　HTML 内含手稿源文、注释和已删除的内容。切换视图不清除这些信息。审阅稿、起点和记录均应私存。仅编译可信模板，关闭 shell escape 无法隔离全部 TeX 行为。
 
 ## English quick start
+
+Review data lives under `.bilingual-paper-diff/` at the Git worktree root. The private directory is ignored by Git. Keep it out of public archives and preserve it when cleaning ignored files. The local service retires unlisted batch pages after successful publication and keeps comments and decisions.
 
 Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex --live` and open the private loopback URL. On macOS, run `python3 scripts/gateway.py install` once for on-demand activation. Retrieve the same URL with `python3 scripts/review.py link /project/main.tex` and read feedback with `python3 scripts/review.py read /project/main.tex`. Use `python3 scripts/gateway.py uninstall` to remove the user agent. Without this service, use `read /path/to/review.html` and restart the temporary server with `serve /path/to/review.html` after 12 idle hours. Before each new round or batch, run `status /project/main.tex` and ask whether the previous review is complete. Use `start /project/main.tex --next --reviewed yes` for fresh changes only, `always` to remember this choice for the manuscript, or `no` to also carry forward edits the user has not addressed. Use `status … --list` and repeat `--named ID` for additional feedback outside the page. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to compile the original, redline and revised versions with latexmk, latexdiff, ulem, pypdfium2 and Pillow. Matching edits in both languages share a single navigation stop. Both columns show the same figures, tables and display equations. The typeset redline pairs changed objects and marks edited cells and symbols in simple cases. Rebuilding automatically applies synced approvals to the typeset redline.
 
