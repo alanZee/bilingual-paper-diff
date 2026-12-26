@@ -1,38 +1,40 @@
-"""Keep manuscript review files in the project, with a stable local service alias."""
-import ctypes
+"""Keep manuscript review files in the project, without redirects through user storage."""
 import json
 import mmap
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-import gateway
-import review
 
 DIRECTORY = ".bilingual-paper-diff"
 IDENTIFIER = re.compile("[0-9a-f]{24}")
 
 
-def _exchange(old, link):
-    """Swap the old directory with its forwarding link without a gap for live writers."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    a, b = os.fsencode(old), os.fsencode(link)
-    if sys.platform == "darwin":
-        error = libc.renamex_np(a, b, 2)  # RENAME_SWAP
-    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
-        error = libc.renameat2(-100, a, -100, b, 2)  # AT_FDCWD, RENAME_EXCHANGE
+def root_for(source, create=False):
+    """Resolve a file's worktree, independently of the command's working directory."""
+    path = source.resolve()
+    result = subprocess.run(["git", "--no-optional-locks", "-C", str(path.parent),
+                             "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if result.returncode:
+        # A standalone HTML can also be served outside version control.
+        if path.suffix.lower() not in (".html", ".htm"):
+            raise ValueError("无法定位手稿所属 Git 项目")
+        repo = path.parent
     else:
-        raise ValueError("系统不支持原子迁移，已保留旧目录")
-    if error:
-        raise OSError(ctypes.get_errno(), "无法原子迁移，请核对权限和磁盘，旧目录未改动")
+        repo = Path(result.stdout.rstrip("\n")).resolve()
+    root = repo / DIRECTORY
+    if root.is_symlink():
+        raise ValueError("审阅目录不能是链接")
+    if create:
+        _private_root(repo, tracked=not result.returncode)
+    return root
 
 
-def _private_root(repo):
+def _private_root(repo, tracked=True):
     root = repo / DIRECTORY
     git = ["git", "--no-optional-locks", "-C", str(repo)]
-    if root.is_symlink() or subprocess.check_output(git + ["ls-files", "-z", "--", DIRECTORY]):
+    if root.is_symlink() or (tracked and subprocess.check_output(git + ["ls-files", "-z", "--", DIRECTORY])):
         raise ValueError("审阅目录是链接或包含 Git 已跟踪的文件，未写入审阅数据")
     root.mkdir(mode=0o700, exist_ok=True)
     exclude = root / ".gitignore"
@@ -46,60 +48,17 @@ def _private_root(repo):
     return root
 
 
-def session(repo, hub, project, action):
-    """Status without changes is read-only. Explicit legacy sessions bypass this."""
-    base = repo / DIRECTORY
-    folder = base / project
-    old = hub / project
-    if base.is_symlink() or not IDENTIFIER.fullmatch(project):
+def session(root, project):
+    folder = root / project
+    if root.is_symlink() or folder.is_symlink() or not IDENTIFIER.fullmatch(project):
         raise ValueError("审阅目录或稿件标识无效")
-    if old.is_symlink() and Path(os.readlink(old)) != folder:
-        raise ValueError("本机入口已指向其他位置，未更改任何记录")
-    # An interrupted swap can leave the uninstalled link pointing to itself.
-    pending = (folder.is_symlink() and Path(os.readlink(folder)) == folder
-               and not old.is_symlink() and old.is_dir())
-    if folder.is_symlink() and not pending:
-        raise ValueError("拒绝使用链接作为项目数据目录")
-    if action == "status":
-        return folder if not pending and folder.is_dir() else old
-    if action == "migrate" and not (old.is_dir() or folder.is_dir()):
-        raise ValueError("找不到此稿件的审阅数据")
-    if old.is_symlink() and not folder.is_dir():
-        raise ValueError("本机入口所指的项目数据已缺失，未创建空白记录")
-    if old.exists() and not old.is_symlink() and not pending and folder.exists() and old != folder:
-        raise ValueError("项目与旧目录均有数据，未合并或覆盖")
-    _private_root(repo)
-    if old.is_symlink():
-        return folder
-    if old == folder or not old.exists():
-        folder.mkdir(mode=0o700, exist_ok=True)
-        if old != folder:
-            hub.mkdir(mode=0o700, parents=True, exist_ok=True)
-            old.symlink_to(folder, target_is_directory=True)
-        return folder
-    # The service holds the same lock for every publication and feedback write.
-    with review.locked(old):
-        if old.is_symlink():
-            if not old.samefile(folder):
-                raise ValueError("审阅入口已变，请重试")
-            return folder
-        if old.stat().st_dev != base.stat().st_dev:
-            raise ValueError("旧记录与项目位于不同磁盘，未移动或删除数据")
-        start = old / "round.json"
-        if start.exists() and json.loads(start.read_text(encoding="utf-8"))["project"] != project:
-            raise ValueError("旧记录属于另一稿件")
-        if not pending:
-            folder.symlink_to(folder, target_is_directory=True)
-        try:
-            _exchange(old, folder)
-        finally:
-            if folder.is_symlink() and Path(os.readlink(folder)) == folder:
-                folder.unlink()
     return folder
 
 
 def prune(folder, project, version):
     """Only remove unlisted, tool-owned pages. An uncertain manifest keeps every file."""
+    import gateway
+    import review
     removed = 0
     try:
         with review.locked(folder):

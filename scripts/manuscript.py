@@ -435,7 +435,7 @@ def generate(main, before, after, project, epoch, description, args, assets):
         info["changedObjects"] = changed_objects(fresh, fresh_meta)
     else:
         info["changedObjects"] = changed_objects(entries, meta)
-    records = args.state or state_file(project, epoch)
+    records = args.state or state_file(project, epoch, args.root)
     if args.state or records.exists():
         state = json.loads(records.read_text(encoding="utf-8"))
         if not isinstance(state,dict) or state.get("version") != 1 or not isinstance(state.get("approvals",{}),dict):
@@ -541,7 +541,7 @@ def recover_base(source, info):
 def previous_edits(source, saved, page, now, current, args):
     if not page or not page.is_file():
         raise ValueError("找不到上一批审阅页，请用 --previous 指定对应文件")
-    store = review.Store(page)
+    store = review.Store(page, args.root)
     if (store.project, store.epoch) != (saved["project"], saved["epoch"]):
         raise ValueError("上一批审阅页与手稿或批次不匹配")
     html = store.source()
@@ -574,9 +574,8 @@ def previous_edits(source, saved, page, now, current, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "start", "build", "migrate"))
+    parser.add_argument("action", choices=("status", "start", "build"))
     parser.add_argument("manuscript", type=Path)
-    parser.add_argument("--session", type=Path, help="兼容旧会话，缺省保存在项目 .bilingual-paper-diff/ 中")
     parser.add_argument("--next", action="store_true", help="明确开启新轮次，使用新的起点")
     parser.add_argument("--reviewed", choices=("yes","always","no"), help="上批已审完、已审完且本稿不再询问、未审完")
     parser.add_argument("--batch-list", type=int, metavar="N", help="本机分批展示，N 是即将开始的批次编号，仅用于 start --next")
@@ -598,7 +597,6 @@ def main():
         source = args.manuscript.resolve(strict=True)
         if source.suffix.lower() not in (".tex", ".md", ".txt"):
             raise ValueError("需要 .tex、.md 或 .txt 手稿")
-        root = git(source.parent, "rev-parse", "--show-toplevel").strip()
         project = digest(str(source))
         if args.action != "status" and (args.list or args.ask_again):
             raise ValueError("--list 和 --ask-again 只用于 status")
@@ -611,26 +609,13 @@ def main():
         if not (args.list or args.reviewed == "no") and (args.named or args.previous or
                                                           (args.state and args.action != "build")):
             raise ValueError("上批记录和点名项只用于 status --list 或 start --next --reviewed no")
-        if args.action == "migrate" and args.session:
-            raise ValueError("迁移仅用于默认存储位置")
-        session = args.session or storage.session(Path(root), gateway.home(), project, args.action)
-        if args.action == "migrate":
-            freed = 0
-            if (session / "active.json").exists() and gateway.installed():
-                route = gateway.resolve(source)
-                url = f"http://{review.HOST}:{gateway.port_number()}{route}"
-                active = json.loads((session / "active.json").read_text(encoding="utf-8"))
-                review.check_link(url, active["version"])
-                for number, item in gateway.versions(active).items():
-                    review.check_link(f"{url}{number}/", item["version"])
-                freed = storage.prune(session, project, active["version"])
-            print(session, f"已释放 {freed / 2**20:.1f} MiB")
-            return
+        args.root = storage.root_for(source, create=args.action != "status" or args.ask_again)
+        session = storage.session(args.root, project)
         file = session / "round.json"
         saved = json.loads(file.read_text(encoding="utf-8")) if file.exists() else None
         session_page = args.previous or session/"current.page"
         if not saved and args.action != "build" and session_page.is_file():
-            store = review.Store(session_page)
+            store = review.Store(session_page, args.root)
             saved = dict(project=store.project, epoch=store.epoch, page=str(session_page))
         if saved and saved["project"] != project:
             raise ValueError("目录属于另一稿件")
@@ -663,10 +648,10 @@ def main():
             selection = None
             carry = {}
             if args.batch_list is not None:
-                selection = gateway.prepare_batch(project, saved["epoch"], args.batch_list)
+                selection = gateway.prepare_batch(args.root, project, saved["epoch"], args.batch_list)
             elif args.reviewed == "no":
                 carry = previous_edits(source, saved, page, now, current, args)
-            status = git(Path(root), "rev-parse", "--verify", "--quiet", "HEAD", codes=(0, 1)).strip()
+            status = git(args.root.parent, "rev-parse", "--verify", "--quiet", "HEAD", codes=(0, 1)).strip()
             save(file, json.dumps(dict(project=project, epoch=secrets.token_hex(12), always=always,
                                        head=status, start=datetime.now().isoformat(timespec="seconds"),
                                        sources=now, graphics=graphics.encode(current), carry=carry, selection=selection, page=None),
@@ -692,7 +677,7 @@ def main():
                 raise ValueError("旧起点未保存插图，无法核定图件。请指定含旧图的 Git 版本。")
         if args.compile and source.suffix.lower() != ".tex":
             raise ValueError("原排版仅支持 LaTeX 手稿")
-        managed = gateway.installed() and not args.offline
+        managed = gateway.installed(args.root) and not args.offline
         selection = saved.get("selection") if saved else None
         if selection and (not managed or args.base):
             raise ValueError("分批展示使用本机按需服务和本批起点，请从审阅页导出离线副本")
@@ -720,10 +705,9 @@ def main():
             with tempfile.TemporaryDirectory() as tmp:
                 internal = Path(tmp)/"review.html"
                 save(internal, page)
-                url = launch(internal, selection=selection)
-            delivered(gateway.home()/project/"current.page")
-            if not args.session:
-                storage.prune(session, project, sha256(page.encode()).hexdigest())
+                url = launch(internal, selection=selection, source=source)
+            delivered(session/"current.page")
+            storage.prune(session, project, sha256(page.encode()).hexdigest())
             if args.out:
                 save(target, '<!doctype html><meta charset="utf-8"><meta ' + marker +
                      '><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=' +
@@ -731,7 +715,7 @@ def main():
         else:
             save(target, page)
             if args.live:
-                launch(target)
+                launch(target, source=source)
             delivered(target)
             print(target.resolve(), flush=True)
         print("自动核验通过 ·", len(now), "个源文件 ·", description, "→ 当前工作区 ·",

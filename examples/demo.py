@@ -123,8 +123,7 @@ def demo(out):
         results.write_text(RESULTS, encoding="utf-8")
 
         def run(action, *args):
-            subprocess.run([sys.executable, str(script), action, entry, "--session", root/"private",
-                            *args], check=True, cwd=root)
+            subprocess.run([sys.executable, str(script), action, entry, *args], check=True, cwd=root)
 
         sampling(root, 30)
         run("start")

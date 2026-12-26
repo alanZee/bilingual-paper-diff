@@ -64,32 +64,29 @@ class Handoff(unittest.TestCase):
         self.assertNotIn("connect-src", self.page.read_text())
 
     def test_next_batch_carries_only_current_approvals(self):
-        from unittest.mock import patch
-        import os
         import subprocess
-        with patch.dict(os.environ, BILINGUAL_REVIEW_HOME=str(self.folder / 'records')):
-            subprocess.run(['git', 'init', '-q'], cwd=self.folder, check=True)
-            entry = self.folder / 'example.md'
-            entry.write_text('Some text.\n')
+        subprocess.run(['git', 'init', '-q'], cwd=self.folder, check=True)
+        entry = self.folder / 'example.md'
+        entry.write_text('Some text.\n')
 
-            def run(action, *args):
-                return subprocess.check_output([sys.executable, str(ROOT / 'scripts' / 'manuscript.py'),
-                                                action, str(entry), '--session', str(self.folder), *args])
+        def run(action, *args):
+            return subprocess.check_output([sys.executable, str(ROOT / 'scripts' / 'manuscript.py'),
+                                            action, str(entry), *args])
 
-            run('start')
-            entry.write_text('Updated text.\n')
-            run('build')
-            html = self.folder / 'review.html'
-            store = review.Store(html)
-            store.write(dict(store.read(), notes=dict(comment1=self.note),
-                             approvals=dict(approval1=dict(yes=True, at=4))))
-            run('build')
-            config = review.settings(html.read_text())
-            self.assertTrue(config['state']['approvals']['approval1']['yes'])
-            self.assertFalse(config['state']['notes'])
-            self.assertEqual(store.read()['notes']['comment1'], self.note)
-            run('start', '--next', '--reviewed', 'yes')
-            run('build')
-            self.assertNotIn('state', review.settings(html.read_text()))
-            with self.assertRaises(review.Conflict):
-                store.html()
+        run('start')
+        entry.write_text('Updated text.\n')
+        run('build')
+        html, = self.folder.glob('.bilingual-paper-diff/*/review.html')
+        store = review.Store(html)
+        store.write(dict(store.read(), notes=dict(comment1=self.note),
+                         approvals=dict(approval1=dict(yes=True, at=4))))
+        run('build')
+        config = review.settings(html.read_text())
+        self.assertTrue(config['state']['approvals']['approval1']['yes'])
+        self.assertFalse(config['state']['notes'])
+        self.assertEqual(store.read()['notes']['comment1'], self.note)
+        run('start', '--next', '--reviewed', 'yes')
+        run('build')
+        self.assertNotIn('state', review.settings(html.read_text()))
+        with self.assertRaises(review.Conflict):
+            store.html()

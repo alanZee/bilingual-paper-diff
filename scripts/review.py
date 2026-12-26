@@ -16,6 +16,8 @@ import sys
 import tempfile
 import time
 
+import storage
+
 LIMIT = 8 * 1024 * 1024
 FIELDS = ("notes", "approvals")
 HOST = "127.0.0.1"
@@ -36,12 +38,13 @@ class Conflict(ValueError):
     """An edit was based on an obsolete version of the same record."""
 
 
-def state_file(project, epoch, root=None):
+def state_file(project, epoch, root):
     if not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{24}", s) for s in (project, epoch)):
         raise ValueError("无效稿件或轮次")
-    root = root or Path(os.environ.get("BILINGUAL_REVIEW_HOME",
-                                       Path.home()/".local"/"state"/"bilingual-paper-diff"))
-    return root / project / epoch / "review-state.json"
+    folder = storage.session(root, project) / epoch
+    if folder.is_symlink():
+        raise ValueError("审阅轮次目录不能是链接")
+    return folder / "review-state.json"
 
 
 @contextmanager
@@ -82,16 +85,16 @@ class Store:
         self.project = info["project"]
         # Older pages had no epoch. Never join two such pages by title alone.
         self.epoch = info.get("epoch", self.page_id)
-        self.path = state_file(self.project, self.epoch, root)
+        self.path = state_file(self.project, self.epoch, root or storage.root_for(self.page))
         self.embedded = info.get("state")
         if isinstance(self.embedded, dict):
             self.embedded.setdefault("notes", {})
 
     @classmethod
-    def bound(cls, page, project, epoch, page_id):
+    def bound(cls, page, project, epoch, page_id, root):
         obj = cls.__new__(cls)
         obj.page, obj.project, obj.epoch, obj.page_id = page, project, epoch, page_id
-        obj.path = state_file(project, epoch)
+        obj.path = state_file(project, epoch, root)
         return obj
 
     def validate(self, data, legacy=False):
@@ -347,11 +350,14 @@ def check_link(url, version):
         conn.close()
 
 
-def launch(page, imported=None, foreground=False, selection=None):
+def launch(page, imported=None, foreground=False, selection=None, source=None):
     import gateway
-    if not foreground and not gateway.installed():
+    root = storage.root_for(source or page, create=True)
+    if not foreground and not gateway.installed(root):
         expected = sha256(page.read_text(encoding="utf-8").encode()).hexdigest()
         cmd = [sys.executable, str(Path(__file__).resolve()), "serve", str(page), "--foreground"]
+        if source:
+            cmd.extend(["--manuscript", str(source)])
         if imported:
             cmd.extend(["--import-state", str(imported)])
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -362,16 +368,16 @@ def launch(page, imported=None, foreground=False, selection=None):
                 raise ValueError(url + proc.stdout.read())
             check_link(url, expected)
             print(url, flush=True)
-            print("本机审阅记录", Store(page).path)
+            print("本机审阅记录", Store(page, root).path)
             return
-    store = Store(page)
+    store = Store(page, root)
     store.html()  # Check template compatibility before importing anything.
     if imported:
         store.write(json.loads(imported.read_text(encoding="utf-8")))
     if store.embedded or not store.path.exists():
         store.write(store.embedded or store.read())
-    if gateway.installed():
-        port = gateway.port_number()
+    if gateway.installed(root):
+        port = gateway.port_number(root)
         route, version = gateway.publish(store, store.source(), selection)
         url = f"http://{HOST}:{port}{route}"
         check_link(url, version)
@@ -385,32 +391,36 @@ def main():
     parser.add_argument("action", choices=("serve", "read", "link"))
     parser.add_argument("page", type=Path)
     parser.add_argument("--import-state", type=Path, help="首次迁入旧页导出的记录")
+    parser.add_argument("--manuscript", type=Path, help="独立 HTML 所对应的项目手稿")
     parser.add_argument("--foreground", action="store_true", help="前台运行，Ctrl-C 停止")
     parser.add_argument("--batch", type=int, help="按列表编号读取该批的审阅记录")
     args = parser.parse_args()
     if args.batch is not None and (args.action != "read" or args.page.suffix.lower() not in (".tex", ".md", ".txt")):
         parser.error("--batch 只用于 read 手稿入口")
     try:
+        if args.manuscript and (args.action == "link" or args.page.suffix.lower() not in (".html", ".htm")):
+            raise ValueError("--manuscript 仅用于独立 HTML")
         if args.action == "link":
+            root = storage.root_for(args.page)
             import gateway
-            print(f"http://{HOST}:{gateway.port_number()}{gateway.resolve(args.page)}")
+            print(f"http://{HOST}:{gateway.port_number(root)}{gateway.resolve(args.page)}")
         elif args.action == "read":
             if args.page.suffix.lower() in (".tex", ".md", ".txt"):
                 import gateway
                 route = gateway.resolve(args.page)
                 if args.batch is not None:
                     route += f"{args.batch}/"
-                active = gateway.current(route)
+                active = gateway.current(storage.root_for(args.page), route)
                 if active is None:
                     raise ValueError("本机入口未提供该批次")
                 store, _ = active
             else:
-                store = Store(args.page)
+                store = Store(args.page, storage.root_for(args.manuscript or args.page))
             if not store.path.exists():
                 raise ValueError("本轮没有同步文件，请核查是否使用了本机审阅链接")
             print(json.dumps(store.read(), ensure_ascii=False, indent=2))
         else:
-            launch(args.page, args.import_state, args.foreground)
+            launch(args.page, args.import_state, args.foreground, source=args.manuscript)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
 

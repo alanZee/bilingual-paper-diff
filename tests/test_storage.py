@@ -4,7 +4,6 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
-from threading import Event, Thread
 import subprocess
 import sys
 import tempfile
@@ -53,7 +52,7 @@ class ProjectStorage(unittest.TestCase):
         self.cli("build")
         self.assertTrue((self.data / "round.json").is_file())
         self.assertTrue((self.data / "current.page").is_file())
-        self.assertTrue(self.old.samefile(self.data))
+        self.assertFalse(self.hub.exists())
         self.assertEqual(len(list(self.data.glob("*/review-state.json"))), 1)
         self.assertEqual(subprocess.check_output(["git","ls-files","-o","--exclude-standard"],
                                                 cwd=self.root).splitlines(), [b"sub/main.tex"])
@@ -67,48 +66,30 @@ class ProjectStorage(unittest.TestCase):
         self.assertEqual(first.read_bytes(), page)
         self.assertEqual(len(list(self.data.parent.glob("*/review-offline.html"))), 1)
 
-    def test_migrate_active_and_keep_notes(self):
-        # Use the legacy layout for a full, live page.
-        self.cli("start", "--session", str(self.old))
+    def test_publish_and_keep_notes_without_alias(self):
+        self.cli("start")
         self.source.write_text("Two.\n")
-        self.cli("build", "--session", str(self.old))
+        self.cli("build")
         route = gateway.resolve(self.source)
-        store, version = gateway.current(route)
+        store, version = gateway.current(self.data.parent, route)
         before = store.read()
         after = dict(before, approvals={"approved": {"yes": True, "at": 1},
                                         "rejected": {"yes": False, "rejected": True, "at": 1}},
                      notes={"comment1": {"text": "Check", "anchor": {"quote": "Two"}, "at": 1}})
         first = store.epoch
-        # A writer using the old URL must see the same lock and state after the swap.
-        entered = Event()
-        def writer():
-            entered.set()
-            gateway.submit(route, version, after, before)
-
-        exchange = storage._exchange
-        thread = Thread(target=writer)
-        def while_locked(old, new):
-            thread.start()
-            self.assertTrue(entered.wait(3))
-            exchange(old, new)
-
-        with patch.object(storage, "_exchange", side_effect=while_locked):
-            self.cli("migrate")
-        thread.join(5)
-        self.assertFalse(thread.is_alive())
-        self.cli("migrate")
-        self.assertTrue(self.old.is_symlink())
+        gateway.submit(self.data.parent, route, version, after, before)
+        self.assertFalse(self.hub.exists())
         self.assertEqual(gateway.resolve(self.source), route)
-        self.assertEqual(gateway.current(route)[1], version)
+        self.assertEqual(gateway.current(self.data.parent, route)[1], version)
         self.assertEqual(store.read(), after)
         self.cli("start", "--next", "--reviewed", "no", "--batch-list", "2")
         self.source.write_text("Three.\n")
         self.cli("build")
         archive = self.data / first / "review.page"
         self.assertTrue(archive.is_file())
-        self.assertEqual(gateway.current(route+"1/")[1], version)
+        self.assertEqual(gateway.current(self.data.parent, route+"1/")[1], version)
         edited = dict(after, notes={"comment1": {"text":"Edited", "anchor":{"quote":"Two"}, "at": 2}})
-        gateway.submit(route, version, edited, after)
+        gateway.submit(self.data.parent, route, version, edited, after)
         self.assertEqual(store.read(), edited)
         export = archive.with_name("saved.html")
         export.write_text("independent")
@@ -135,29 +116,37 @@ class ProjectStorage(unittest.TestCase):
         self.assertEqual(json.loads((archive.parent/"review-state.json").read_text()), edited)
         self.assertTrue((self.data/"current.page").is_file())
 
-    def test_interrupted_move_is_recoverable(self):
-        self.cli("start", "--session", str(self.old))
-        saved = (self.old / "round.json").read_bytes()
-        with patch.object(storage, "_exchange", side_effect=OSError("failed move")):
-            with self.assertRaises(SystemExit):
-                self.cli("migrate")
-        self.assertFalse(self.data.is_symlink())
-        self.assertEqual((self.old / "round.json").read_bytes(), saved)
-        # Simulate termination immediately before the atomic exchange.
-        self.data.symlink_to(self.data, target_is_directory=True)
-        self.cli("migrate")
-        self.assertTrue(self.old.samefile(self.data))
-        self.assertEqual((self.data / "round.json").read_bytes(), saved)
-
-    def test_conflicting_storage_not_merged(self):
+    def test_old_location_ignored_and_project_services_isolated(self):
         self.old.mkdir(parents=True)
-        self.data.mkdir(parents=True)
-        for folder in (self.data, self.old):
-            (folder/"marker").write_text(str(folder))
+        (self.old / "round.json").write_text("unrelated")
+        self.cli("start")
+        self.cli("build")
+        self.assertEqual((self.old / "round.json").read_text(), "unrelated")
+        self.assertEqual(len(list(self.old.iterdir())), 1)
+        root = self.data.parent
+        other = self.root.parent / "another" / self.root.name / root.name
+        route = gateway.resolve(self.source)
+        self.assertIsNone(gateway.current(other, route))
+        self.assertNotEqual(gateway.plist(root), gateway.plist(other))
+        config = gateway.configuration(root, 49190)
+        self.assertEqual(config["ProgramArguments"][-1], str(root))
+        self.assertNotIn("EnvironmentVariables", config)
+        self.assertNotIn(str(self.hub), str(config))
+        for action in ("link", "read"):
+            with patch.object(sys, "argv", ["review", action, str(self.source)]), redirect_stdout(StringIO()) as out:
+                review.main()
+            if action == "link":
+                self.assertIn(route, out.getvalue())
+            else:
+                self.assertEqual(json.loads(out.getvalue())["project"], self.project)
+
+    def test_refuses_linked_manuscript_folder(self):
+        self.data.parent.mkdir()
+        self.old.mkdir(parents=True)
+        self.data.symlink_to(self.old, target_is_directory=True)
         with self.assertRaises(SystemExit):
             self.cli("start")
-        for folder in (self.data, self.old):
-            self.assertEqual((folder/"marker").read_text(), str(folder))
+        self.assertFalse(list(self.old.iterdir()))
 
     def test_untrusted_location(self):
         elsewhere = self.root.parent/"elsewhere"

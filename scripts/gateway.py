@@ -17,66 +17,61 @@ from http.server import ThreadingHTTPServer
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review
+import storage
 
 
-def home():
-    return Path(os.environ.get("BILINGUAL_REVIEW_HOME",
-                               Path.home()/".local"/"state"/"bilingual-paper-diff")).resolve()
+def label(root):
+    return "org.bilingual-paper-diff.review." + sha256(str(root).encode()).hexdigest()[:12]
 
 
-def label():
-    return "org.bilingual-paper-diff.review." + sha256(str(home()).encode()).hexdigest()[:12]
+def plist(root):
+    folder = Path.home()/"Library"/"LaunchAgents"
+    return folder / (label(root) + ".plist")
 
 
-def plist():
-    folder = home() if os.environ.get("BILINGUAL_REVIEW_HOME") else Path.home()/"Library"/"LaunchAgents"
-    return folder / (label() + ".plist")
-
-
-def configuration(port):
-    return {"Label": label(),
-            "ProgramArguments": ["/usr/bin/python3", "-IB", str(Path(__file__).resolve()), "activate"],
-            "EnvironmentVariables": {"BILINGUAL_REVIEW_HOME": str(home())},
+def configuration(root, port):
+    return {"Label": label(root),
+            "ProgramArguments": ["/usr/bin/python3", "-IB", str(Path(__file__).resolve()), "activate", str(root)],
             "Sockets": {"Review": {"SockFamily": "IPv4", "SockNodeName": review.HOST,
                                     "SockServiceName": str(port), "SockType": "stream"}}}
 
 
-def installed():
-    return sys.platform == "darwin" and plist().is_file()
+def installed(root):
+    return sys.platform == "darwin" and plist(root).is_file()
 
 
-def port_number():
-    config = plistlib.loads(plist().read_bytes())
+def port_number(root):
+    config = plistlib.loads(plist(root).read_bytes())
     port = int(config["Sockets"]["Review"]["SockServiceName"])
-    if config != configuration(port):
+    if config != configuration(root, port):
         raise ValueError("本机审阅服务来自另一安装位置，请先核对原设置")
     return port
 
 
-def configure(action):
+def configure(root, action):
     if sys.platform != 'darwin':
         raise ValueError("此按需启动方式适用于 macOS")
-    target = plist()
+    target = plist(root)
     domain = f"gui/{os.getuid()}"
     command = ["/bin/launchctl"]
     exists = target.exists()
     if exists:
-        port = port_number()
+        port = port_number(root)
     else:
         if action == "uninstall":
             return
         with socket.socket() as probe:
             probe.bind((review.HOST, 0))
             port = probe.getsockname()[1]
-    loaded = not subprocess.run(command + ["print", domain + "/" + label()],
+    loaded = not subprocess.run(command + ["print", domain + "/" + label(root)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
     if action == "uninstall":
         if loaded:
-            subprocess.run(command + ["bootout", domain + "/" + label()], check=True)
+            subprocess.run(command + ["bootout", domain + "/" + label(root)], check=True)
         target.unlink()
         return
     if not exists:
-        review.save(target, plistlib.dumps(configuration(port)).decode())
+        review.save(target, plistlib.dumps(configuration(root, port)).decode())
     if not loaded:
         try:
             subprocess.run(command + ["bootstrap", domain, str(target)], check=True)
@@ -112,10 +107,10 @@ def check_batch(item, epoch, number):
         raise ValueError("请使用相邻的下一批编号，首次选择列表从第 2 批或更高开始")
 
 
-def prepare_batch(project, epoch, number):
+def prepare_batch(root, project, epoch, number):
     """Check the opt-in before editing. Recheck the predecessor on publication."""
-    folder = home() / project
-    if not installed() or not (folder / "active.json").exists():
+    folder = storage.session(root, project)
+    if not installed(root) or not (folder / "active.json").exists():
         raise ValueError("分批展示需要已发布上批的本机按需服务")
     with review.locked(folder):
         item = json.loads((folder / "active.json").read_text())
@@ -161,7 +156,7 @@ def publish(store, page, selection=None):
             if not batches:
                 batches[number-1] = {k: old[k] for k in ("epoch", "version", "page_id")}
             # Only the immutable HTML needs retaining. Notes stay in their original stores.
-            archive = review.state_file(store.project, old["epoch"]).parent / "review.page"
+            archive = review.state_file(store.project, old["epoch"], folder.parent).parent / "review.page"
             archive.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if not archive.exists():
                 os.link(copy, archive)
@@ -178,12 +173,12 @@ def publish(store, page, selection=None):
     return f"/{store.project}/{token}/", version
 
 
-def current(route):
+def current(root, route):
     match = re.fullmatch(r"/([0-9a-f]{24})/([a-zA-Z0-9_-]{32})/(?:([1-9][0-9]*)/)?", route)
     if not match:
         return
     project, token, batch = match.groups()
-    folder = home() / project
+    folder = storage.session(root, project)
     try:
         item = json.loads((folder/"active.json").read_text())
     except FileNotFoundError:
@@ -200,8 +195,8 @@ def current(route):
             return
         if number != selected:
             item = batches[number]
-            page = review.state_file(project, item["epoch"]).parent / "review.page"
-    store = review.Store.bound(page, project, item["epoch"], item["page_id"])
+            page = review.state_file(project, item["epoch"], root).parent / "review.page"
+    store = review.Store.bound(page, project, item["epoch"], item["page_id"], root)
     if batches:
         if not batch:
             store.versions = {entry["version"]: n for n, entry in batches.items()}
@@ -218,23 +213,23 @@ def current(route):
 
 def resolve(source):
     project = sha256(str(source.resolve()).encode()).hexdigest()[:24]
-    file = home() / project / "active.json"
+    file = storage.session(storage.root_for(source), project) / "active.json"
     if not file.exists():
         raise ValueError("此手稿尚无已发布的审阅页")
     return f'/{project}/{json.loads(file.read_text())["token"]}/'
 
 
-def submit(route, version, new, before):
-    active = current(route)
+def submit(root, route, version, new, before):
+    active = current(root, route)
     if not active:
         raise review.Stale()
     with review.locked(active[0].path.parent.parent):
-        active = current(route)
+        active = current(root, route)
         if active and version != active[1] and isinstance(version, str):
             # A tab opened at the stable URL can finish its original increment.
             number = getattr(active[0], "versions", {}).get(version)
             if number is not None:
-                active = current(route + str(number) + "/")
+                active = current(root, route + str(number) + "/")
         if not active or version != active[1]:
             raise review.Stale()
         return active[0].write(new, before)
@@ -245,17 +240,19 @@ class Gateway(review.Handler):
         if self.headers.get('Host') != self.server.host or not self.path.endswith(suffix):
             return False
         self.route = self.path.removesuffix(suffix)
-        active = current(self.route)
+        active = current(self.server.root, self.route)
         if not active:
             return False
         self.store, self.version = active
         return True
 
     def commit(self, data):
-        return submit(self.route, data.get("revision"), data["next"], data["before"])
+        return submit(self.server.root, self.route, data.get("revision"), data["next"], data["before"])
 
 
-def activate():
+def activate(root):
+    if root.name != storage.DIRECTORY or root.is_symlink() or not root.is_absolute():
+        raise ValueError("本机服务的项目目录无效")
     lib = ctypes.CDLL(None)
     fds = ctypes.POINTER(ctypes.c_int)()
     count = ctypes.c_size_t()
@@ -270,6 +267,7 @@ def activate():
     with ThreadingHTTPServer((host, port), Gateway, bind_and_activate=False) as server:
         server.socket.close()
         server.socket = listener
+        server.root = root
         server.host = f"{host}:{port}"
         server.daemon_threads = False
         server.timeout = 1
@@ -281,8 +279,9 @@ def activate():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["install", "uninstall", "activate"])
+    parser.add_argument("path", type=Path, help="手稿入口，例如 /project/main.tex")
     args = parser.parse_args()
     if args.action == "activate":
-        activate()
+        activate(args.path)
     else:
-        configure(args.action)
+        configure(storage.root_for(args.path), args.action)

@@ -1,6 +1,5 @@
 """Exercise the agent workflow against temporary working copies and review records."""
 import json
-import os
 from importlib.util import find_spec
 from pathlib import Path
 import re
@@ -21,14 +20,13 @@ class Batch(unittest.TestCase):
         self.root = Path(tmp.name)
         self.entry = self.root / "paper.tex"
         self.page = self.root / "test.html"
-        self.home = self.root / "state"
+        self.home = self.root.resolve() / ".bilingual-paper-diff"
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         self.entry.write_text("On day 1 we used 10 samples and 20 controls.\n")
 
     def cli(self, verb, *args, fail=False):
         p = subprocess.run([sys.executable, str(SCRIPTS / "manuscript.py"), verb,
                             str(self.entry), *args], cwd=self.root, text=True,
-                           env=dict(os.environ, BILINGUAL_REVIEW_HOME=str(self.home)),
                            capture_output=True)
         self.assertEqual(bool(p.returncode), fail, p.stderr[-500:])
         return p.stderr if fail else p.stdout
@@ -51,8 +49,7 @@ class Batch(unittest.TestCase):
         from contextlib import redirect_stdout
         from io import StringIO
         from unittest.mock import patch
-        with patch.dict(os.environ, BILINGUAL_REVIEW_HOME=str(self.home)), \
-             patch.object(gateway, 'installed', return_value=True), \
+        with patch.object(gateway, 'installed', return_value=True), \
              patch.object(gateway, 'port_number', return_value=50001), \
              patch.object(review, 'check_link') as probe:
             def run(verb, *args):
@@ -64,16 +61,16 @@ class Batch(unittest.TestCase):
             self.entry.write_text("On day 1 we used 12 samples and 20 controls.\n")
             run('build')
             link = gateway.resolve(self.entry)
-            first, version = gateway.current(link)
+            first, version = gateway.current(self.home, link)
             probe.assert_called_once_with('http://127.0.0.1:50001'+link, version)
             self.assertNotIn('id="batchSelect"', first.html(version))
             state = first.read()
             run('start', '--next', '--reviewed', 'no', '--batch-list', '6')
             # While the next batch is being edited, keep the old page live.
-            self.assertEqual(gateway.current(link)[1], version)
+            self.assertEqual(gateway.current(self.home, link)[1], version)
             self.entry.write_text("On day 1 we used 12 samples and 24 controls.\n")
             run('build')
-            second, stamp = gateway.current(link)
+            second, stamp = gateway.current(self.home, link)
             html = second.html(stamp)
             self.assertIn('id="batchSelect"', html)
             self.assertNotIn('reviewPatch', review.settings(html))
@@ -81,31 +78,31 @@ class Batch(unittest.TestCase):
             self.assertNotRegex(html, r'<ins data-edit="\w+">12</ins>')
             self.assertIn("ask", self.cli("status"))
             run('build')
-            self.assertEqual(gateway.current(link+'5/')[1], version)
+            self.assertEqual(gateway.current(self.home, link+'5/')[1], version)
             run('start', '--next', '--reviewed', 'no', '--batch-list', '7')
             self.entry.write_text("On day 1 we used 13 samples and 24 controls.\n")
             run('build')
             for number in (5, 6, 7):
-                store, stamp = gateway.current(link + str(number) + '/')
+                store, stamp = gateway.current(self.home, link + str(number) + '/')
                 html = store.html(stamp)
                 self.assertEqual(html.count('<option '), 3)
                 self.assertRegex(html, f'selected>第 {number} 批')
                 self.assertNotIn('id="batchSelect"', store.source(stamp))
             updated = dict(state, approvals=dict(approval1=dict(yes=True, at=11)))
-            gateway.submit(link, version, updated, state)
-            self.assertEqual(gateway.current(link+'5/')[0].read(), updated)
-            self.assertFalse(gateway.current(link)[0].read()['approvals'])
+            gateway.submit(self.home, link, version, updated, state)
+            self.assertEqual(gateway.current(self.home, link+'5/')[0].read(), updated)
+            self.assertFalse(gateway.current(self.home, link)[0].read()['approvals'])
             old = subprocess.check_output([sys.executable, str(SCRIPTS/'review.py'), 'read',
                                            str(self.entry), '--batch', '5'])
             self.assertEqual(json.loads(old), updated)
             run('start', '--next', '--reviewed', 'no')
             run('build')
-            current, stamp = gateway.current(link)
+            current, stamp = gateway.current(self.home, link)
             self.assertNotIn('id="batchSelect"', current.html(stamp))
             self.assertIn('reviewPatch', review.settings(current.source(stamp)))
-            self.assertIsNone(gateway.current(link+'5/'))
+            self.assertIsNone(gateway.current(self.home, link+'5/'))
             with self.assertRaisesRegex(ValueError, "合并稿"):
-                gateway.prepare_batch(current.project, current.epoch, 9)
+                gateway.prepare_batch(self.home, current.project, current.epoch, 9)
 
     def test_list_requires_a_live_previous_batch(self):
         self.cli("start")

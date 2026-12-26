@@ -87,8 +87,7 @@ class Session(unittest.TestCase):
     def run_tool(self, verb, *args, ok=True):
         if verb == "build":
             args = ("--offline", "--out", "private/review.html", *args)
-        r = subprocess.run([sys.executable, str(SCRIPT), verb, "main.tex", "--session", "private",
-                            *args], cwd=self.root, text=True, capture_output=True)
+        r = subprocess.run([sys.executable, str(SCRIPT), verb, "main.tex", *args], cwd=self.root, text=True, capture_output=True)
         self.assertEqual(r.returncode == 0, ok, r.stderr[-550:])
         return r.stdout if ok else r.stderr
 

@@ -28,7 +28,7 @@
 git clone https://github.com/alanZee/bilingual-paper-diff.git ~/.codex/skills/bilingual-paper-diff
 ```
 
-在 macOS 登录会话中，可在安装目录执行一次 `python3 scripts/gateway.py install`，启用当前用户的按需服务。需要可用的 `/usr/bin/python3`。每篇手稿共用一个固定入口，更新后刷新原链接即可。运行 `python3 scripts/gateway.py uninstall` 可移除登录项并保留私有记录。其他平台和未启用按需服务的用户可以使用下方的兼容方式。
+在 macOS 登录会话中，按项目启用本机按需服务。在技能安装目录运行 `python3 scripts/gateway.py install /project/main.tex`，同一 Git 工作树只需一次。需要可用的 `/usr/bin/python3`。每篇手稿共用一个固定入口，更新后刷新原链接即可。运行 `python3 scripts/gateway.py uninstall /project/main.tex` 可移除该项目的服务注册并保留私有记录。其他平台和未启用按需服务的用户可以使用下方的兼容方式。
 
 在改稿前告诉代理
 
@@ -66,7 +66,7 @@ python3 scripts/review.py read /project/main.tex
 
 默认的本机服务发布新稿并核验链接后，按该稿的最新分批列表清理已退出列表的旧网页。旧网页清理后无法还原其原排版，仍需逐版查看时请保持分批列表开启。清理范围仅限能核实归属的历史网页。清单异常或链接核验失败时暂停清理。独立导出的 HTML、PDF、手动备份和其他项目文件不参与自动清理。
 
-**旧稿迁移。** 使用默认存储时，首次 `start` 或 `build` 自动接入项目目录。也可用 `python3 scripts/manuscript.py migrate /project/main.tex` 在不换批、不重新出稿的情况下迁移并校验本机审阅链接。原用户目录 `~/.local/state/bilingual-paper-diff/` 下为该手稿保留目录链接，已打开的网页仍可保存反馈。需要文件系统支持目录符号链接。已有数据的自动切换需要同卷、支持原子交换的 macOS 或 Linux 文件系统。遇到新旧数据冲突、跨卷或平台不支持时，保留原数据并提示，禁止直接覆盖。
+**服务与项目。** 出稿、读取反馈和查找链接都以传入的手稿路径定位项目。macOS 在 `~/Library/LaunchAgents/` 注册该项目的启动参数和本机端口，服务直接访问项目中的数据，无需用户级审阅目录、环境变量或目录链接。项目换路径后，手稿标识和服务注册也会变化。移动前请先核对所需的分批记录并注销原项目服务。
 
 **保护反馈。** 专用目录自带 `.gitignore`。勿将它强制加入 Git 或包含在对外压缩包中。删除项目、清理被 Git 忽略的文件（如 `git clean -fdx`）也会删除审阅记录。重新克隆不会自动带回记录。移动项目前请保留该目录，入口路径变化时需重新关联原稿。
 
@@ -109,13 +109,12 @@ python3 scripts/manuscript.py start /project/main.tex --next --reviewed no
 - 网页选区批注按实际覆盖的修订匹配。明确批准、拒绝或批注过的旧改动不再重复显示。撤销批准和拒绝含义不同，已撤销的决定与已删除的批注不单独计入。批注、拒绝都不会把原文自动改回，也不会写入批准。
 - 代理按清单核对会话、截图、旧批注和原排版中的反馈。若另有点名项，在 `--reviewed no` 后为每项附加一次 `--named ID`，使用清单中的实际编号。可先用 `status … --list --named ID` 预核对。不要凭段号一次排除整段。无法唯一定位的旧批注会提示复核，未匹配的变化继续显示。
 - 例如上批把 10 改为 12、20 改为 24。用户只批注了 12，且没有审完。本批再把 12 改为 13 时，显示 12 → 13 和 20 → 24。若把 12 改回 10，显示 12 → 10。含旧修订时“对照稿”是用于显示这些变化的合成版本。“审阅记录”分别提供本批原始 Git 差异和包含旧项的审阅差异。
-- 离线开关 `--offline` 只用于 `build`。交接离线反馈时，在 `status … --list` 与 `start … --next --reviewed no` 两条命令中都传入 `--state review-state.json`。旧版自定义目录沿用原来的 `--session`，必要时用 `--previous /path/to/review.html` 指明上批页面。保留该页直到新批开始。迁入的本机页若只有源码和原始差异，可在临时目录还原文本起点。缺少旧图、批次或修订编号不匹配时，先核对原有材料，不会静默清除待审项。
+- 离线开关 `--offline` 只用于 `build`。交接离线反馈时，在 `status … --list` 与 `start … --next --reviewed no` 两条命令中都传入 `--state review-state.json`。必要时用 `--previous /path/to/review.html` 指明上批页面。保留该页直到新批开始。迁入的本机页若只有源码和原始差异，可在临时目录还原文本起点。缺少旧图、批次或修订编号不匹配时，先核对原有材料，不会静默清除待审项。
 
 | 选项 | 作用 |
 |---|---|
 | `--live` | 使用本机自动保存。macOS 已启用按需服务时为默认方式 |
 | `--offline` | 仅生成独立文件，默认名为 `review-offline.html`。也可在本机入口点“导出 HTML” |
-| `--session DIR` | 仅兼容已有自定义会话。新稿省略此选项，使用项目目录 |
 | `--out FILE.html` | 按需模式下生成跳转到同一私有链接的快捷方式。离线模式下指定副本路径 |
 | `--view block` | 默认打开分块对照，仍可切换到行内修订 |
 | `--state review-state.json` | 带入该手稿从浏览器导出的批注和批准 |
@@ -184,7 +183,7 @@ python3 scripts/review.py serve /path/to/review.html --import-state /path/to/rev
 
 仅为自己信任的审阅页启动服务。每个链接只提供指定的 HTML 和本轮审阅记录的同步功能，监听 `127.0.0.1`，不共享所在目录。链接仅供本机私用。仅兼容方式的临时服务会在无活动 12 小时后退出。需要时重新运行 `serve`，也可用 `serve … --foreground` 在前台启动后按 Ctrl+C 停止。旧离线页中尚未导出的批注需要从原浏览器迁入一次。
 
-项目记录位于 `.bilingual-paper-diff/<稿件标识>/<轮次标识>/review-state.json`，服务退出后仍可读取。相同稿件和轮次共享记录，缺少轮次标记的旧页按文件路径隔离。请勿用同一路径覆盖无轮次标记的其他稿件。可用环境变量 `BILINGUAL_REVIEW_HOME` 指定本机服务的入口目录，启动、出稿和读取时须一致。没有关联项目的独立旧网页仍在该入口目录中保存反馈。每次保存按条目合并，保留删除与撤销标记。读取时跳过 `deleted: true`，批准仅认 `yes: true`。不会将批注自动写入手稿或上传到 Git。
+项目记录位于 `.bilingual-paper-diff/<稿件标识>/<轮次标识>/review-state.json`，服务退出后仍可读取。相同稿件和轮次共享记录，缺少轮次标记的旧页按文件路径隔离。请勿用同一路径覆盖无轮次标记的其他稿件。独立 HTML 默认使用所在 Git 项目的审阅目录。项目外的独立 HTML 默认在同级 `.bilingual-paper-diff/` 保存反馈。要使用指定手稿的项目目录，在 `serve` 和 `read` 时均加 `--manuscript /project/main.tex`。每次保存按条目合并，保留删除与撤销标记。读取时跳过 `deleted: true`，批准仅认 `yes: true`。不会将批注自动写入手稿或上传到 Git。
 
 **隐私**　HTML 内含手稿源文、注释和已删除的内容。切换视图不清除这些信息。审阅稿、起点和记录均应私存。仅编译可信模板，关闭 shell escape 无法隔离全部 TeX 行为。
 
@@ -192,7 +191,7 @@ python3 scripts/review.py serve /path/to/review.html --import-state /path/to/rev
 
 Review data lives under `.bilingual-paper-diff/` at the Git worktree root. The private directory is ignored by Git. Keep it out of public archives and preserve it when cleaning ignored files. The local service retires unlisted batch pages after successful publication and keeps comments and decisions.
 
-Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex --live` and open the private loopback URL. On macOS, run `python3 scripts/gateway.py install` once for on-demand activation. Retrieve the same URL with `python3 scripts/review.py link /project/main.tex` and read feedback with `python3 scripts/review.py read /project/main.tex`. Use `python3 scripts/gateway.py uninstall` to remove the user agent. Without this service, use `read /path/to/review.html` and restart the temporary server with `serve /path/to/review.html` after 12 idle hours. Before each new round or batch, run `status /project/main.tex` and ask whether the previous review is complete. Use `start /project/main.tex --next --reviewed yes` for fresh changes only, `always` to remember this choice for the manuscript, or `no` to also carry forward edits the user has not addressed. Use `status … --list` and repeat `--named ID` for additional feedback outside the page. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to compile the original, redline and revised versions with latexmk, latexdiff, ulem, pypdfium2 and Pillow. Matching edits in both languages share a single navigation stop. Both columns show the same figures, tables and display equations. The typeset redline pairs changed objects and marks edited cells and symbols in simple cases. Rebuilding automatically applies synced approvals to the typeset redline.
+Run `python3 scripts/manuscript.py start /project/main.tex` **before editing**. After each batch, run `python3 scripts/manuscript.py build /project/main.tex --live` and open the private loopback URL. On macOS, run `python3 scripts/gateway.py install /project/main.tex` once per project for on-demand activation. Retrieve the same URL with `python3 scripts/review.py link /project/main.tex` and read feedback with `python3 scripts/review.py read /project/main.tex`. Use `python3 scripts/gateway.py uninstall /project/main.tex` to unregister that project. Without this service, use `read /path/to/review.html` and restart the temporary server with `serve /path/to/review.html` after 12 idle hours. Before each new round or batch, run `status /project/main.tex` and ask whether the previous review is complete. Use `start /project/main.tex --next --reviewed yes` for fresh changes only, `always` to remember this choice for the manuscript, or `no` to also carry forward edits the user has not addressed. Use `status … --list` and repeat `--named ID` for additional feedback outside the page. Python 3.9+ and Git suffice for the source view. For trusted projects, add `--compile pdflatex` to compile the original, redline and revised versions with latexmk, latexdiff, ulem, pypdfium2 and Pillow. Matching edits in both languages share a single navigation stop. Both columns show the same figures, tables and display equations. The typeset redline pairs changed objects and marks edited cells and symbols in simple cases. Rebuilding automatically applies synced approvals to the typeset redline.
 
 Read the full paper or filter to pending passages. Switch between inline and stacked edits. Select text to comment, click a change to approve it, and use **导出 PDF** to print the current view to PDF. The local link saves notes and decisions to a private file. Opening the standalone HTML directly uses browser storage only. Export the record for offline handoff or a different machine. Both the HTML and the local round data contain private manuscript text.
 

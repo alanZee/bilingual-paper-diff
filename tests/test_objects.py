@@ -94,7 +94,7 @@ One observation.
             def invoke(verb, *args):
                 if verb == "build":
                     args = ("--offline", "--out", "local/review.html", *args)
-                command = [sys.executable, manuscript.__file__, verb, "main.tex", "--session", "local", *args]
+                command = [sys.executable, manuscript.__file__, verb, "main.tex", *args]
                 subprocess.run(command,cwd=d,check=True,stdout=subprocess.DEVNULL)
             entry = path/"main.tex"
             entry.write_text(DOC)
@@ -127,4 +127,4 @@ One observation.
             self.assertNotIn("Original",visible)
             self.assertNotIn("30",visible)
             self.assertIn("42",visible)
-            self.assertEqual(set(p.name for p in path.iterdir()),{".git","local","main.tex","point.png"})
+            self.assertEqual(set(p.name for p in path.iterdir()),{".git",".bilingual-paper-diff","local","main.tex","point.png"})
