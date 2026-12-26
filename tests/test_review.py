@@ -66,6 +66,35 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.store.source(stamp), original)
         self.assertFalse(self.store.path.exists())
 
+    def test_archived_width_change_uses_only_the_matching_proof(self):
+        import graphics
+        uid = "a"*32
+        raw = r"\includegraphics[width=\textwidth]{chart.pdf}"
+        new = raw.replace("=", "=.8")
+        inline = raw.replace("=", f'=<ins data-edit="{uid}">.8</ins>')
+        row = ('<p class="unit text changed" data-key="1" title="test">'
+               f'<span class="inline">{inline}</span><span class="split"></span></p>'
+               '<p class="unit text same empty" data-key="1" title="test"></p>')
+        def proof(side, n, scale):
+            marks = ''.join(f'<span style="left:{50+(i-5)*6*scale:.4f}%;top:{(i+3)*5*scale:.4f}%;'
+                            f'width:1.0000%;height:1.0000%">{i}</span>' for i in range(11))
+            return (f'<section data-proof="{side}"><div class="page-wrap en">'
+                    '<img class="facsimile en" alt="Page 1" width="600" height="800" src="data:image/png;base64,AA==">'
+                    f'<div class="page-text en" title="Page 1">{marks}'
+                    f'<span style="left:10.0000%;top:72.0000%;width:5.0000%;height:1.0000%">'
+                    f'Fig. {n}. Plot</span></div></div></section>')
+        info = dict(sources={"main.tex":new+"\n"+r"\label{fig:a}"+"\n"+r"\end{figure}"},
+                    meta=[dict(file="main.tex",line=1)],
+                    indexes={side:dict(labels={"fig:a":n}) for side,n in [("old","1"),("new","2")]})
+        page = "<head></head>"+row+proof("old",1,1)+proof("new",2,.8)
+        repaired = graphics.archived_widths(page,info)
+        self.assertIn('class="unit mirror"',repaired)
+        self.assertIn('data:image/svg+xml;base64,',repaired)
+        self.assertNotIn("includegraphics",repaired)
+        self.assertEqual(repaired.count(f'data-edit="{uid}"'),2)
+        mismatch = page.replace(">1</span>",">9</span>",1)
+        self.assertNotIn("image/svg+xml",graphics.archived_widths(mismatch,info))
+
     def test_only_live_page_gets_connection(self):
         page = self.store.html()
         self.assertIn("connect-src 'self'", page)

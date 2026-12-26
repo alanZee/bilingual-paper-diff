@@ -312,15 +312,16 @@ def rows(base, now, entry, epoch, assets, pairs, preview=True):
         # 纯新增重复文本不能相互代批。
         key = digest(json.dumps(anchor, ensure_ascii=False))
         row = dict(label=locator, kind=unit.kind, en=en, zh=zh)
-        if changed_image:
+        changed_layout = any(images) and en[0] != en[1]
+        if changed_image or (changed_layout and not graphics.width_change(*en)):
             hashes = [[sha256(blob).hexdigest() for _,blob in side] for side in images]
             key = digest(key+json.dumps(hashes))
             row["pictures"] = [[graphics.preview(img) for img in side] for side in images] if preview else True
             row["whole"] = True
-        elif preview and any(images) and en[0]==en[1]:
-            thumbnails=[graphics.preview(img) for img in images[1]]
-            if any(thumbnails):
-                row["pictures"]=[thumbnails,thumbnails]
+        elif preview and any(images):
+            # A width edit reuses the image and keeps the original text approval key.
+            thumbnails = [graphics.preview(img) for img in images[1]]
+            row["pictures"] = [thumbnails, thumbnails]
         pairs.append((old,new))
         data.append(row)
         anchors.append(key)

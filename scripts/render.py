@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 
+import graphics
 import objects
 import pairing
 
@@ -145,7 +146,10 @@ def row_markup(row, seen, source=None, info=None):
         anchor = source if source is not None else [label, old]
         text = passage(old, new, whole=whole, anchor=[anchor, lang],
                        edits=edits[lang], math=kind=="equation")
-        if source is not None and lang == "en" and row.get("pictures"):
+        picture_row = source is not None and lang == "en" and row.get("pictures")
+        if picture_row and not whole and (widths := graphics.width_change(old,new)):
+            text = graphics.resized(widths, edits[lang][0][0], row["pictures"][1][0])
+        elif picture_row:
             def picture(side, label, code):
                 if not code:
                     return ""
@@ -212,6 +216,7 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
     script = Path(__file__).with_name("desk.js").read_text(encoding="utf-8") + "\n" + script
     if info.get("git") and any(name.endswith(".tex") for name in info.get("sources",{})):
         style += "\n" + Path(__file__).with_name("math.css").read_text(encoding="utf-8")
+        style += graphics.SIZE_STYLE
         vendor = Path(__file__).with_name("vendor")
         library = (vendor/"katex.min.js").read_text(encoding="utf-8")
         license = (vendor/"KaTeX-LICENSE.txt").read_text(encoding="utf-8")

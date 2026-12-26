@@ -83,6 +83,28 @@ class Bilingual(unittest.TestCase):
                 self.assertIn("graphic-preview",body)
                 self.assertEqual('data-edit="' in body,changed)
 
+    def test_width_only_preserves_preview_and_approval(self):
+        from unittest.mock import patch
+        a = {"x.tex": r"\includegraphics[width=\textwidth]{pic.pdf}"+"\n"}
+        b = {"x.tex": a["x.tex"].replace(r"\textwidth",r".84\textwidth")}
+        files = {"pic.pdf": ("pic.pdf", b"unchanged")}
+        pairs = []
+        with patch.object(manuscript.graphics,"preview",return_value="data:image/png;base64,AA==") as preview:
+            rows, keys, _ = manuscript.rows(a,b,"x.tex","epoch",(files,files),pairs)
+            preview.assert_called_once()
+        body = render.row_markup(rows[0],set(),keys[0])
+        self.assertNotIn("includegraphics",body["en"])
+        self.assertIn("mirror",body["zh"])
+        self.assertIn("100%",body["en"])
+        self.assertIn("84%",body["en"])
+        self.assertEqual(body["en"].count("graphic-preview"),1)
+        uid = set(re.findall('data-edit="(.*?)"',body["en"]))
+        self.assertEqual(len(uid),1)
+        plain, _, _ = manuscript.rows(a,b,"x.tex","epoch",(files,files),[],preview=False)
+        self.assertEqual(manuscript.batches.catalog(plain,keys).keys(),uid)
+        self.assertEqual(manuscript.batches.catalog(rows,keys).keys(),uid)
+        self.assertEqual(manuscript.approved_base(a,(files,files),rows,keys,pairs,uid)[0],b)
+
     def test_bracketed_displays(self):
         for a,b in ((r"\[",r"\]"),("$$","$$")):
             raw="\n".join((a,"x=4",b,"English."))

@@ -171,6 +171,9 @@ class Store:
     def offline(self, version=None):
         """Supply math styles to older pages without changing the stored version."""
         page = self.source(version)
+        if '<span class="inline">\\includegraphics' in page:
+            import graphics
+            page = graphics.archived_widths(page, settings(page))
         head = page[:page.find("</head>")]
         if ".inline-math math" in head and 'mathvariant="bold-italic"' not in head:
             style = Path(__file__).with_name("math.css").read_text(encoding="utf-8")

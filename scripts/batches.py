@@ -42,9 +42,8 @@ def catalog(rows, anchors):
     for row, key in zip(rows, anchors):
         for lang in ("en", "zh"):
             parts = []
-            if lang == "en" and row.get("pictures"):
-                if row.get("whole"):
-                    parts = [(render.graphic_id(key), *row[lang], 0)]
+            if lang == "en" and row.get("pictures") and row.get("whole"):
+                parts = [(render.graphic_id(key), *row[lang], 0)]
             else:
                 render.diff(*row[lang], whole=row.get("whole", False),
                             anchor=[key, lang], changes=parts)
