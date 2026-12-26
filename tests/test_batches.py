@@ -46,6 +46,72 @@ class Batch(unittest.TestCase):
     def next(self, answer, *args):
         self.cli("start", "--next", "--reviewed", answer, *args)
 
+    def test_opt_in_keeps_increments_independent(self):
+        import gateway
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        with patch.dict(os.environ, BILINGUAL_REVIEW_HOME=str(self.home)), \
+             patch.object(gateway, 'installed', return_value=True), \
+             patch.object(gateway, 'port_number', return_value=50001):
+            def run(verb, *args):
+                import manuscript
+                with redirect_stdout(StringIO()), patch.object(sys, 'argv', ['manuscript', verb, str(self.entry), *args]):
+                    manuscript.main()
+
+            run('start')
+            self.entry.write_text("On day 1 we used 12 samples and 20 controls.\n")
+            run('build')
+            link = gateway.resolve(self.entry)
+            first, version = gateway.current(link)
+            self.assertNotIn('id="batchSelect"', first.html(version))
+            state = first.read()
+            run('start', '--next', '--reviewed', 'no', '--batch-list', '6')
+            # While the next batch is being edited, keep the old page live.
+            self.assertEqual(gateway.current(link)[1], version)
+            self.entry.write_text("On day 1 we used 12 samples and 24 controls.\n")
+            run('build')
+            second, stamp = gateway.current(link)
+            html = second.html(stamp)
+            self.assertIn('id="batchSelect"', html)
+            self.assertNotIn('reviewPatch', review.settings(html))
+            self.assertRegex(html, r'<ins data-edit="\w+">24</ins>')
+            self.assertNotRegex(html, r'<ins data-edit="\w+">12</ins>')
+            self.assertIn("ask", self.cli("status"))
+            run('build')
+            self.assertEqual(gateway.current(link+'5/')[1], version)
+            run('start', '--next', '--reviewed', 'no', '--batch-list', '7')
+            self.entry.write_text("On day 1 we used 13 samples and 24 controls.\n")
+            run('build')
+            for number in (5, 6, 7):
+                store, stamp = gateway.current(link + str(number) + '/')
+                html = store.html(stamp)
+                self.assertEqual(html.count('<option '), 3)
+                self.assertRegex(html, f'selected>第 {number} 批')
+                self.assertNotIn('id="batchSelect"', store.source(stamp))
+            updated = dict(state, approvals=dict(approval1=dict(yes=True, at=11)))
+            gateway.submit(link, version, updated, state)
+            self.assertEqual(gateway.current(link+'5/')[0].read(), updated)
+            self.assertFalse(gateway.current(link)[0].read()['approvals'])
+            old = subprocess.check_output([sys.executable, str(SCRIPTS/'review.py'), 'read',
+                                           str(self.entry), '--batch', '5'])
+            self.assertEqual(json.loads(old), updated)
+            run('start', '--next', '--reviewed', 'no')
+            run('build')
+            current, stamp = gateway.current(link)
+            self.assertNotIn('id="batchSelect"', current.html(stamp))
+            self.assertIn('reviewPatch', review.settings(current.source(stamp)))
+            self.assertIsNone(gateway.current(link+'5/'))
+            with self.assertRaisesRegex(ValueError, "合并稿"):
+                gateway.prepare_batch(current.project, current.epoch, 9)
+
+    def test_list_requires_a_live_previous_batch(self):
+        self.cli("start")
+        self.build("On day 1 we used 12 samples and 20 controls.\n")
+        args = ("start", "--next", "--reviewed", "no", "--batch-list")
+        self.assertIn('本机', self.cli(*args, '6', fail=True))
+        self.assertIn('ask', self.cli('status'))
+
     def test_ask_and_rebuild(self):
         self.assertIn("first", self.cli("status"))
         self.cli("start")
@@ -208,6 +274,8 @@ class Batch(unittest.TestCase):
 
     def test_migrated_live_page_without_round(self):
         import gateway
+        from contextlib import redirect_stdout
+        from io import StringIO
         self.cli("start")
         self.build("On day 2 we used 11 samples and 20 controls.\n")
         folder = self.home / self.info["project"]

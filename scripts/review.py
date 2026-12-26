@@ -171,6 +171,28 @@ class Store:
         if original not in head[:2048] or "  function read(){" not in script or "  const notes=()" not in script:
             raise ValueError("无法识别此版本的审阅脚本")
         sync = Path(__file__).with_name("sync.js").read_text(encoding="utf-8")
+        if hasattr(self, "choices"):
+            options = "".join(f'<option value="{url}"{" selected" if url=="./" else ""}>{label}</option>'
+                              for label, url in self.choices)
+            head = re.sub(r'(<nav\b[^>]*>\s*)<strong>.*?</strong>',
+                          lambda m: m[1] + '<select id="batchSelect" aria-label="选择修订批次" '
+                          'style="max-width:100%;border:1px solid #b4cbd0;border-radius:7px;padding:7px;'
+                          'font:600 14px var(--sans);color:#174d5b;background:white;cursor:pointer">'
+                          + options + '</select>', head, count=1)
+            sync += """
+  const batchSelect = document.querySelector('#batchSelect');
+  batchSelect?.addEventListener('change', () => {
+    const url = batchSelect.value;
+    batchSelect.value = './';
+    if (busy || dirty || failed) {
+      alert('请先完成当前批次的同步，再切换。');
+      return;
+    }
+    if (typeof drafts !== 'undefined' && drafts.size &&
+        !confirm('切换批次会丢弃未保存的批注草稿。仍要切换吗？')) return;
+    if (url !== './') location.assign(url);
+  });
+"""
         snapshot = json.dumps(self.read(), ensure_ascii=True).replace("<", "\\u003c")
         # The inline adapter is shared by current and pre-sync offline manuscripts.
         script = (script[:script.index("  function read(){")] + sync
@@ -292,7 +314,7 @@ def serve(store):
             server.handle_request()
 
 
-def launch(page, imported=None, foreground=False):
+def launch(page, imported=None, foreground=False, selection=None):
     import gateway
     if not foreground and not gateway.installed():
         cmd = [sys.executable, str(Path(__file__).resolve()), "serve", str(page), "--foreground"]
@@ -315,7 +337,7 @@ def launch(page, imported=None, foreground=False):
         store.write(store.embedded or store.read())
     if gateway.installed():
         port = gateway.port_number()
-        route, _ = gateway.publish(store, store.source())
+        route, _ = gateway.publish(store, store.source(), selection)
         url = f"http://{HOST}:{port}{route}"
         print(url, flush=True)
         return url
@@ -328,7 +350,10 @@ def main():
     parser.add_argument("page", type=Path)
     parser.add_argument("--import-state", type=Path, help="首次迁入旧页导出的记录")
     parser.add_argument("--foreground", action="store_true", help="前台运行，Ctrl-C 停止")
+    parser.add_argument("--batch", type=int, help="按列表编号读取该批的审阅记录")
     args = parser.parse_args()
+    if args.batch is not None and (args.action != "read" or args.page.suffix.lower() not in (".tex", ".md", ".txt")):
+        parser.error("--batch 只用于 read 手稿入口")
     try:
         if args.action == "link":
             import gateway
@@ -336,7 +361,13 @@ def main():
         elif args.action == "read":
             if args.page.suffix.lower() in (".tex", ".md", ".txt"):
                 import gateway
-                store, _ = gateway.current(gateway.resolve(args.page))
+                route = gateway.resolve(args.page)
+                if args.batch is not None:
+                    route += f"{args.batch}/"
+                active = gateway.current(route)
+                if active is None:
+                    raise ValueError("本机入口未提供该批次")
+                store, _ = active
             else:
                 store = Store(args.page)
             if not store.path.exists():

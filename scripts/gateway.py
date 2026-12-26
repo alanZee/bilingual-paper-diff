@@ -87,25 +87,102 @@ def configure(action):
     print("本机按需审阅已启用", port)
 
 
-def publish(store, page):
-    """Publish only a private rendering. A new batch keeps the previous capability."""
+def selected_number(item):
+    return item.get("selected", item.get("feedback", item.get("batch")))
+
+
+def versions(item):
+    """Numbered increments, including manifests from the two-batch viewer."""
+    if "selected" in item:
+        return {int(n): entry for n, entry in item["batches"].items()}
+    if "previous" in item:
+        n = item["batch"]
+        selected = item.get("feedback", n)
+        active = {k: item[k] for k in ("epoch", "version", "page_id")}
+        active["feedback"] = "feedback" in item
+        return {selected: active, (n if "feedback" in item else n-1): item["previous"]}
+    return {}
+
+
+def check_batch(item, epoch, number):
+    if not item or item["epoch"] != epoch:
+        raise ValueError("本机入口与上批不符，无法分批展示")
+    batches = versions(item)
+    if number < 2 or (batches and number != max(batches) + 1):
+        raise ValueError("请使用相邻的下一批编号，首次选择列表从第 2 批或更高开始")
+
+
+def prepare_batch(project, epoch, number):
+    """Check the opt-in before editing. Recheck the predecessor on publication."""
+    folder = home() / project
+    if not installed() or not (folder / "active.json").exists():
+        raise ValueError("分批展示需要已发布上批的本机按需服务")
+    with review.locked(folder):
+        item = json.loads((folder / "active.json").read_text())
+        check_batch(item, epoch, number)
+        info = review.settings((folder / "current.page").read_text(encoding="utf-8"))
+        if "reviewPatch" in info or not info.get("git"):
+            raise ValueError("上一页不是独立的本批差异，不能将合并稿标为新增差异")
+    return dict(number=number, previous=epoch)
+
+
+def publish(store, page, selection=None):
     folder = store.path.parent.parent
     with review.locked(folder):
         config = folder / "active.json"
-        token = json.loads(config.read_text())["token"] if config.exists() else secrets.token_urlsafe(24)
+        old = json.loads(config.read_text()) if config.exists() else {}
+        token = old.get("token") or secrets.token_urlsafe(24)
         version = sha256(page.encode()).hexdigest()
-        record = dict(epoch=store.epoch, token=token, version=version, page_id=store.page_id)
+        entry = dict(epoch=store.epoch, version=version, page_id=store.page_id)
+        record = dict(entry, token=token)
         copy = folder / "current.page"
+        batches = versions(old)
+        same = old.get("epoch") == store.epoch
+        selected = selected_number(old)
+        # Retain compatibility with publishers using the original two-batch options.
+        batch = os.environ.get("BILINGUAL_REVIEW_BATCH")
+        feedback = os.environ.get("BILINGUAL_REVIEW_FEEDBACK")
+        if same and batches:
+            if batches[selected].get("feedback"):
+                entry["feedback"] = True
+        elif not same and (selection or batch or feedback):
+            if selection:
+                number = selection["number"]
+                check_batch(old, selection["previous"], number)
+            elif feedback:
+                if (batch or not feedback.isdecimal() or int(feedback) < 1
+                        or selected != int(feedback)+1 or int(feedback) not in batches):
+                    raise ValueError("批注处理须与当前待审批次相邻")
+                number = int(feedback)
+                entry["feedback"] = True
+            else:
+                number = int(batch)
+                check_batch(old, old.get("epoch"), number)
+            if not batches:
+                batches[number-1] = {k: old[k] for k in ("epoch", "version", "page_id")}
+            # Only the immutable HTML needs retaining. Notes stay in their original stores.
+            archive = review.state_file(store.project, old["epoch"]).parent / "review.page"
+            archive.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if not archive.exists():
+                os.link(copy, archive)
+            elif not os.path.samefile(copy, archive):
+                raise ValueError("该批已归档其他版本，请核对审阅入口")
+            selected = number
+        else:
+            batches = {}
+        if batches:
+            batches[selected] = entry
+            record.update(selected=selected, batches=batches)
         review.save(copy, page)
         review.save(config, json.dumps(record))
     return f"/{store.project}/{token}/", version
 
 
 def current(route):
-    match = re.fullmatch(r"/([0-9a-f]{24})/([a-zA-Z0-9_-]{32})/",route)
+    match = re.fullmatch(r"/([0-9a-f]{24})/([a-zA-Z0-9_-]{32})/(?:([1-9][0-9]*)/)?", route)
     if not match:
         return
-    project, token = match.groups()
+    project, token, batch = match.groups()
     folder = home() / project
     try:
         item = json.loads((folder/"active.json").read_text())
@@ -113,7 +190,29 @@ def current(route):
         return
     if not secrets.compare_digest(item["token"], token):
         return
-    store = review.Store.bound(folder/"current.page", project, item["epoch"], item["page_id"])
+    batches = versions(item)
+    selected = selected_number(item)
+    page = folder/"current.page"
+    number = selected
+    if batch:
+        number = next((n for n in batches if str(n) == batch), None)
+        if number is None:
+            return
+        if number != selected:
+            item = batches[number]
+            page = review.state_file(project, item["epoch"]).parent / "review.page"
+    store = review.Store.bound(page, project, item["epoch"], item["page_id"])
+    if batches:
+        if not batch:
+            store.versions = {entry["version"]: n for n, entry in batches.items()}
+        store.choices = []
+        prefix = "../" if batch else ""
+        for n in sorted(batches, reverse=True):
+            label = "批注处理新增差异" if batches[n].get("feedback") else "新增差异"
+            url = "./" if n == number else f"{prefix}{n}/"
+            if n == selected and number != selected and batches[n].get("feedback"):
+                url = "../"
+            store.choices.append((f"第 {n} 批 · {label}", url))
     return store, item["version"]
 
 
@@ -131,6 +230,11 @@ def submit(route, version, new, before):
         raise review.Stale()
     with review.locked(active[0].path.parent.parent):
         active = current(route)
+        if active and version != active[1] and isinstance(version, str):
+            # A tab opened at the stable URL can finish its original increment.
+            number = getattr(active[0], "versions", {}).get(version)
+            if number is not None:
+                active = current(route + str(number) + "/")
         if not active or version != active[1]:
             raise review.Stale()
         return active[0].write(new, before)

@@ -53,6 +53,89 @@ class Active(unittest.TestCase):
         self.assertEqual(store.read(),new)
         self.assertIn(stamp, store.html(stamp))
 
+    def test_two_live_batches(self):
+        old = self.store.read()
+        new_file = self.root / 'new.html'
+        new_file.write_text(self.page_text.replace(self.store.epoch,'3'*24))
+        with patch.dict("os.environ", BILINGUAL_REVIEW_BATCH="6"):
+            link, version = gateway.publish(review.Store(new_file), new_file.read_text())
+        self.assertEqual(link,self.link)
+        previous = link + '5/'
+        store, stamp = gateway.current(previous)
+        self.assertEqual(stamp,self.version)
+        self.assertIn("第 5 批",store.html(stamp))
+        self.assertIn("第 6 批",gateway.current(link)[0].html(version))
+        self.assertIsNone(gateway.current(link+"4/"))
+        self.assertIsNone(gateway.current(link.replace(store.project,'2'*24)+"5/"))
+        # A tab opened before publishing the next batch still saves to the old epoch.
+        first = dict(old, approvals=dict(approval1=dict(yes=True,at=3)))
+        gateway.submit(link,stamp,first,old)
+        self.assertEqual(store.read(),first)
+        latest = gateway.current(link)[0].read()
+        self.assertEqual(latest["approvals"],{})
+        with self.assertRaises(review.Stale):
+            gateway.submit(previous,version,latest,latest)
+        gateway.submit(link,version,dict(latest,approvals=dict(approval1=dict(yes=False,at=6))),latest)
+        self.assertEqual(store.read(),first)
+        self.assertEqual(gateway.current(link)[0].read()["approvals"]["approval1"]["at"],6)
+        gateway.publish(review.Store(new_file),new_file.read_text())
+        self.assertEqual(gateway.current(previous)[0].read(),first)
+
+    def test_feedback_with_parallel_unreviewed_batch(self):
+        def publish(n, **env):
+            file = self.root / (str(n)+'.html')
+            file.write_text(self.page_text.replace(self.store.epoch,str(n)*24))
+            with patch.dict('os.environ', **env):
+                return gateway.publish(review.Store(file), file.read_text())
+        link, six = publish(6, BILINGUAL_REVIEW_BATCH='6')
+        before = gateway.current(link)[0].read()
+        url, response = publish(7, BILINGUAL_REVIEW_FEEDBACK='5')
+        self.assertEqual(url,link)
+        for path, rev, target in (('',response,'6/'),('5/',response,'../6/'),('6/',six,'../')):
+            store, stamp = gateway.current(link+path)
+            self.assertEqual(rev,stamp)
+            html = store.html(stamp)
+            self.assertIn('第 5 批 · 批注处理新增差异',html)
+            self.assertIn('第 6 批 · 新增差异',html)
+            self.assertIn('value="'+target+'"',html)
+            self.assertNotIn('第 7 批',html)
+        self.assertIsNone(gateway.current(link+'7/'))
+        with self.assertRaises(review.Stale):
+            gateway.submit(link+'5/',self.version,{}, {})
+        saved = dict(before,approvals=dict(approval1=dict(yes=True,at=3)))
+        gateway.submit(link,six,saved,before)
+        self.assertEqual(gateway.current(link+'6/')[0].read(),saved)
+        self.assertEqual(gateway.current(link)[0].read()['approvals'],{})
+        publish(7)
+        self.assertEqual(gateway.current(link+'6/')[1],six)
+        self.assertIn('批注处理新增差异',gateway.current(link)[0].html(response))
+
+    def test_existing_feedback_link_survives_another_batch(self):
+        # Older gateways stored one previous entry and a separate feedback number.
+        folder = self.store.path.parent.parent
+        config = folder / 'active.json'
+        active = json.loads(config.read_text())
+        previous = self.page_text.replace(self.store.epoch, '6'*24)
+        path = folder / ('6'*24) / 'review.page'
+        review.save(path, previous)
+        from hashlib import sha256
+        active.update(batch=6, feedback=5, previous=dict(
+            epoch='6'*24, page_id='6'*24, version=sha256(previous.encode()).hexdigest()))
+        review.save(config, json.dumps(active))
+        self.assertEqual(gateway.current(self.link+'5/')[1], self.version)
+        self.assertEqual(gateway.current(self.link+'6/')[0].source(), previous)
+        new = self.root / 'next.html'
+        new.write_text(self.page_text.replace(self.store.epoch, '7'*24))
+        with self.assertRaises(ValueError):
+            gateway.publish(review.Store(new), new.read_text(), dict(number=8, previous=self.store.epoch))
+        link, stamp = gateway.publish(review.Store(new), new.read_text(),
+                                      dict(number=7, previous=self.store.epoch))
+        html = gateway.current(link)[0].html(stamp)
+        self.assertIn('第 5 批 · 批注处理新增差异', html)
+        self.assertEqual(gateway.current(link+'5/')[1], self.version)
+        self.assertEqual(gateway.current(link+'6/')[0].source(), previous)
+        self.assertEqual(gateway.current(link+'7/')[1], stamp)
+
     def test_loopback_only(self):
         config = gateway.configuration(49190)
         self.assertEqual(config['Sockets']['Review']['SockNodeName'],'127.0.0.1')

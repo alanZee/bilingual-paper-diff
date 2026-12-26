@@ -518,6 +518,7 @@ def main():
     parser.add_argument("--session", type=Path, help="私有目录，缺省按手稿路径在本机用户目录中保存")
     parser.add_argument("--next", action="store_true", help="明确开启新轮次，使用新的起点")
     parser.add_argument("--reviewed", choices=("yes","always","no"), help="上批已审完、已审完且本稿不再询问、未审完")
+    parser.add_argument("--batch-list", type=int, metavar="N", help="本机分批展示，N 是即将开始的批次编号，仅用于 start --next")
     parser.add_argument("--ask-again", action="store_true", help="status 时恢复询问")
     parser.add_argument("--named", action="append", default=[], help="用户以其他形式点名的上批修订 ID，可重复")
     parser.add_argument("--list", action="store_true", help="status 时列出上批修订及点名情况")
@@ -549,6 +550,8 @@ def main():
             raise ValueError("目录属于另一稿件")
         if args.action != "status" and (args.list or args.ask_again):
             raise ValueError("--list 和 --ask-again 只用于 status")
+        if args.batch_list is not None and (not args.next or args.previous or args.state or args.named):
+            raise ValueError("--batch-list 仅配合 start --next，分批展示不合并旧修订")
         if args.action != "start" and (args.next or args.reviewed):
             raise ValueError("--next 和 --reviewed 只用于 start")
         if args.action != "build" and (args.base or args.out or args.compile or args.live or args.offline):
@@ -582,11 +585,16 @@ def main():
             always = bool(saved and saved.get("always")) or args.reviewed == "always"
             if saved and not (always or args.reviewed):
                 raise ValueError("先询问用户上一轮或上一批是否全部审完，再用 --reviewed always、yes 或 no")
-            carry = previous_edits(source, saved, page, now, current, args) if args.reviewed == "no" else {}
+            selection = None
+            carry = {}
+            if args.batch_list is not None:
+                selection = gateway.prepare_batch(project, saved["epoch"], args.batch_list)
+            elif args.reviewed == "no":
+                carry = previous_edits(source, saved, page, now, current, args)
             status = git(Path(root), "rev-parse", "--verify", "--quiet", "HEAD", codes=(0, 1)).strip()
             save(file, json.dumps(dict(project=project, epoch=secrets.token_hex(12), always=always,
                                        head=status, start=datetime.now().isoformat(timespec="seconds"),
-                                       sources=now, graphics=graphics.encode(current), carry=carry, page=None),
+                                       sources=now, graphics=graphics.encode(current), carry=carry, selection=selection, page=None),
                                   ensure_ascii=False))
             print("已记录本批修改前的工作区", len(now), "个源文件", "含上批未点名修订" if carry else "")
             return
@@ -608,6 +616,9 @@ def main():
         if args.compile and source.suffix.lower() != ".tex":
             raise ValueError("原排版仅支持 LaTeX 手稿")
         managed = gateway.installed() and not args.offline
+        selection = saved.get("selection") if saved else None
+        if selection and (not managed or args.base):
+            raise ValueError("分批展示使用本机按需服务和本批起点，请从审阅页导出离线副本")
         target = args.out or session / ("review-offline.html" if args.offline else "review.html")
         marker = 'name="paper-review" content="' + project + '"'
         if target.suffix.lower() != ".html" or target.is_symlink() or (
@@ -631,7 +642,7 @@ def main():
             with tempfile.TemporaryDirectory() as tmp:
                 internal = Path(tmp)/"review.html"
                 save(internal, page)
-                url = launch(internal)
+                url = launch(internal, selection=selection)
             delivered(gateway.home()/project/"current.page")
             if args.out:
                 save(target, '<!doctype html><meta charset="utf-8"><meta ' + marker +
