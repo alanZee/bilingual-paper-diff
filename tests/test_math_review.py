@@ -67,6 +67,33 @@ v=2\label{v}
         self.assertNotIn(r"\BpdNewLine{u=1}",result)
         self.assertEqual(result.count(r"\label{u}"),1)
 
+    def test_gather_comment_lines_do_not_become_paragraphs(self):
+        a=r"""\begin{gather}
+a=0\label{one}\\% first row
+  % ignored alignment & \\
+b =
+    % a discarded term
+    % another comment
+    c+\mathbf{f}+5\%\label{two}
+\end{gather}
+"""
+        result=self.mark(a,a.replace(r"\mathbf{f}", r"\mathbf{F}"))
+        groups=re.findall(r"\\begin\{gather\}(.*?)\\end\{gather\}",result,re.S)
+        self.assertEqual(len(groups),2)
+        for group in groups:
+            self.assertNotRegex(group,r"\n[ \t]*\n")
+            self.assertIn(r"5\%",group)
+            self.assertNotIn("ignored",group)
+        self.assertIn(r"\BpdOldLine{b =",groups[0])
+        self.assertIn(r"\BpdNewLine{b =",groups[1])
+        for label in ("one","two"):
+            self.assertEqual(result.count(r"\label{"+label+"}"),1)
+
+    def test_comment_only_edits_inside_text_math_are_invisible(self):
+        a=display("\\text{rate} =\n  5\\%")
+        b=a.replace("=\n","=\n  % explanation\n")
+        self.assertNotIn("Original equation",self.mark(a,b))
+
     def test_split_keeps_alignment_in_display_mode(self):
         a=display(r"\begin{split}a&=b\\c&=d_1\end{split}", "eq1")
         result=self.mark(a,a.replace("d_1","d_2"))

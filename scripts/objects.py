@@ -72,9 +72,15 @@ DISPLAY = {"equation","displaymath","align","alignat","gather","multline"}
 LABEL = re.compile(r'\\label\s*\{[^{}]*\}')
 
 
+def strip_math_comments(source):
+    """Remove whole comment lines with their newline so amsmath sees no paragraph."""
+    source = re.sub(r'(?m)^[ \t]*%[^\n]*\n?', '', source)
+    return re.sub(r'(?<!\\)((?:\\\\)*)%[^\n]*', r'\1', source)
+
+
 def math_key(source):
     """Compare TeX math tokens, keeping explicit spacing and text but not labels."""
-    body = re.sub(r'(?m)(?<!\\)((?:\\\\)*)%[^\n]*', r'\1', source)
+    body = strip_math_comments(source)
     body = LABEL.sub("",body).strip()
     if re.search(r'\\(?:text\w*|mbox|hbox|operatorname)\b',body):
         return body

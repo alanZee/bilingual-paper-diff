@@ -5,7 +5,7 @@ import re
 import subprocess
 
 from graphics import GRAPHIC
-from objects import DISPLAY, math_key, TABLE, FORMULA, GREEK, table_parts
+from objects import DISPLAY, math_key, TABLE, FORMULA, GREEK, table_parts, strip_math_comments
 
 OBJECT = re.compile(
     r'(?ms)^[ \t]*(?:(?P<wide>\\twocolumn\s*\[\s*\{\s*\\begin\{minipage\}.*?\\end\{minipage\}\s*\}\s*\])|\\begin\{(?P<env>figure\*?|table\*?|algorithm\*?|equation\*?|'
@@ -140,8 +140,7 @@ def cells(body):
 def mark_display(text,old,other=None):
     """Color actual formulae. Do not decorate unchanged cells or their equation numbers."""
     def unpack(src):
-        src=re.sub(r'(?m)(?<!\\)((?:\\\\)*)%[^\n]*',r'\1',src)
-        match=DISPLAY_BODY.fullmatch(src)
+        match=DISPLAY_BODY.fullmatch(strip_math_comments(src))
         head,body,tail=match.groups()
         inner=INNER.fullmatch(body)
         if inner:
