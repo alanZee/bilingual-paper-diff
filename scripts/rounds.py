@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import mmap
 import secrets
 import subprocess
 import tempfile
@@ -101,86 +100,53 @@ def publish(args):
     if not gateway.installed(args.root) or not gateway.versions(original) or saved["project"]!=args.project:
         raise ValueError("需要此稿已启用的分批列表和对应起点")
     url = f"http://{review.HOST}:{gateway.port_number(args.root)}{gateway.resolve(args.source)}"
-    route = gateway.resolve(args.source)
     listed = gateway.entries(original)
-    versions = {}
-    inputs = {}
-    def sample(path):
-        value = load(path,args.source.name)
-        inputs[path] = fingerprint(value)
-        return value
-    baseline = saved["sources"], graphics.decode(saved["graphics"],args.source.parent)
-    if args.action=="split":
-        first = key(args.first)
-        second = f"{args.batch}-1"
-        if int(first.split("-")[0]) >= args.batch or args.batch not in listed:
-            raise ValueError("只可将历史混合稿拆成更早批的后续轮次及本批独立差异")
-        old, middle = sample(args.before), sample(args.middle)
-        new = sample(args.after) if args.after else baseline
-        raw, stamp = gateway.current(args.root,route+str(args.batch)+"/")
-        with raw.page.open("rb") as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as content:
-            if sha256(content).hexdigest()!=stamp:
-                raise ValueError("原始页面已变更，未拆分")
-            info = review.settings(content)
-        if ("reviewPatch" in info or info["sources"] != new[0] or
-                manuscript.recover_sources(info["sources"],info["patch"]) != old[0]):
-            raise ValueError("起点或终点的源文与原始批次不符，未拆分")
-        for index in (0,1):
-            for name in middle[index].keys() | old[index].keys() | new[index].keys():
-                if old[index].get(name)==new[index].get(name)!=middle[index].get(name):
-                    raise ValueError("中间稿改动了起止稿相同的文件或图片 · "+name)
-        versions[first] = old, middle
-        versions[second] = middle, new
-    else:
-        first = key(args.version)
-        if args.from_start and (saved.get("page") or not saved.get("selection") or args.total
-                                or saved["selection"]["previous"]!=original["epoch"]
-                                or int(first.split("-")[0]) >= saved["selection"]["number"]):
-            raise ValueError("只能从尚未出稿、已开启分批查看的本批起点分出较早批的新增差异")
-        old = baseline if args.from_start else sample(args.before)
-        new = sample(args.after)
-        if args.total:
-            first += "-all"
-            number, iteration, _ = first.split("-")
-            ref = gateway.round_key(original,int(number),int(iteration))
-            if ref not in listed or listed[ref].get("tip") != fingerprint(new):
-                raise ValueError("全部差异必须与该轮新增差异使用相同终点")
-        versions[first] = old, new
-    number, iteration = map(int,first.split("-")[:2])
-    if getattr(args,"from_start",False) and any(
-            v.get("start")==saved["epoch"] for v in original.get("rounds",{}).values()):
-        raise ValueError("此起点已有前置轮次，不重复添加")
-    if not first.endswith("-all") and (iteration<2 or gateway.round_key(original,number,iteration-1) not in listed):
+    identifier = key(args.version)
+    number, iteration = map(int, identifier.split("-"))
+    if args.from_start:
+        selection = saved.get("selection")
+        if (saved.get("page") or not selection or args.total or
+                selection["previous"] != original["epoch"] or number >= selection["number"]):
+            raise ValueError("只有本批尚未出稿且已开启分批查看，才能先单独发布较早批次的后续轮次")
+        if any(v.get("start") == saved["epoch"] for v in original.get("rounds",{}).values()):
+            raise ValueError("此起点已有前置轮次，不重复添加")
+    if args.total:
+        identifier += "-all"
+    elif iteration < 2 or gateway.round_key(original, number, iteration-1) not in listed:
         raise ValueError("请按已有批次的下一轮编号添加")
-    if listed.keys() & versions.keys():
+    if identifier in listed:
         raise ValueError("该轮已存在，不覆盖原页面或记录")
+    if args.from_start:
+        old = saved["sources"], graphics.decode(saved["graphics"], args.source.parent)
+    else:
+        old = load(args.before, args.source.name)
+    new = load(args.after, args.source.name)
+    if args.total:
+        ref = gateway.round_key(original, number, iteration)
+        if ref not in listed or listed[ref].get("tip") != fingerprint(new):
+            raise ValueError("全部差异必须与该轮新增差异使用相同终点")
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         directory = Path(tmp)
-        additions = {k:render_page(args,directory,k,*pair) for k,pair in versions.items()}
-        if getattr(args,"from_start",False):
-            additions[first].update(start=saved["epoch"],middle=str(args.after.resolve()))
-        for path, signature in inputs.items():
-            if fingerprint(load(path,args.source.name))!=signature:
-                raise ValueError("出稿期间有输入变更，请重试")
+        entry = render_page(args, directory, identifier, old, new)
+        if args.from_start:
+            entry.update(start=saved["epoch"], middle=str(args.after.resolve()))
+        if (load(args.after, args.source.name) != new or
+                (args.before and load(args.before, args.source.name) != old)):
+            raise ValueError("出稿期间有输入变更，请重试")
         with review.locked(folder):
-            if json.loads(config.read_bytes())!=original or json.loads(start.read_bytes())!=saved:
+            if json.loads(config.read_bytes()) != original or json.loads(start.read_bytes()) != saved:
                 raise ValueError("期间有其他批次操作，请重试")
-            updated = dict(original,rounds={**original.get("rounds",{}),**additions})
-            moved = []
+            updated = dict(original, rounds={**original.get("rounds",{}), identifier:entry})
+            path = folder / entry["epoch"]
+            if path.exists() or path.is_symlink():
+                raise ValueError("轮次标识冲突")
+            os.rename(directory/path.name, path)
             try:
-                for entry in additions.values():
-                    path = folder/entry["epoch"]
-                    if path.exists() or path.is_symlink():
-                        raise ValueError("轮次标识冲突")
-                    os.rename(directory/path.name,path)
-                    moved.append(path)
-                review.save(config,json.dumps(updated))
-                for k,v in additions.items():
-                    review.check_link(url+k+"/",v["version"])
+                review.save(config, json.dumps(updated))
+                review.check_link(url + identifier + "/", entry["version"])
             except BaseException:
-                review.save(config,json.dumps(original))
-                for path in moved:
-                    os.rename(path,directory/path.name)
+                review.save(config, json.dumps(original))
+                os.rename(path, directory/path.name)
                 raise
     print("已核验新增入口。原始页面、审阅记录及本批起点保持不变。")
 
@@ -188,12 +154,6 @@ def publish(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action",required=True)
-    split = sub.add_parser("split",help="拆分已发布的混合差异")
-    split.add_argument("--batch",required=True,type=int)
-    split.add_argument("--first",required=True)
-    split.add_argument("--before",required=True,type=Path)
-    split.add_argument("--middle",required=True,type=Path)
-    split.add_argument("--after",type=Path,help="原批终点，默认取当前批已保存的起点")
     add = sub.add_parser("add",help="独立发布指定批次的一轮差异")
     add.add_argument("--version",required=True)
     group = add.add_mutually_exclusive_group(required=True)
@@ -201,10 +161,9 @@ def main():
     group.add_argument("--from-start",action="store_true")
     add.add_argument("--after",required=True,type=Path)
     add.add_argument("--total",action="store_true",help="明确给出本批累计差异的独立起点")
-    for cmd in (split,add):
-        cmd.add_argument("source",type=Path)
-        cmd.add_argument("--compile",choices=("pdflatex","xelatex","lualatex"))
-        cmd.set_defaults(view="inline",state=None)
+    add.add_argument("source",type=Path)
+    add.add_argument("--compile",choices=("pdflatex","xelatex","lualatex"))
+    add.set_defaults(view="inline",state=None)
     try:
         publish(parser.parse_args())
     except (OSError,ValueError,KeyError,subprocess.SubprocessError) as error:

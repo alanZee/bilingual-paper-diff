@@ -100,7 +100,7 @@ def versions(item):
 
 
 def entries(item):
-    """Keep original routes live, even after a mixed version has been split."""
+    """Keep archived pages accessible alongside current review entries."""
     extra = item.get("rounds", {})
     if any(not re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*(?:-all)?", k) for k in extra):
         raise ValueError("分批列表中的轮次编号无效")
@@ -179,7 +179,7 @@ def publish(store, page, selection=None):
         feedback = os.environ.get("BILINGUAL_REVIEW_FEEDBACK")
         if same and batches:
             if f"{selected}-1" in old.get("rounds", {}):
-                raise ValueError("该混合批次已拆分，不能覆盖原始版本")
+                raise ValueError("该批已有独立审阅入口，不能覆盖原始存档")
             if batches[selected].get("feedback"):
                 entry["feedback"] = True
         elif not same and (selection or batch or feedback):
@@ -259,7 +259,7 @@ def current(root, route):
             raw = isinstance(n, int) and f"{n}-1" in batches
             done = batches[n]["epoch"] in reviewed
             if raw:
-                title = f"第 {n} 批 · 原始混合稿（已拆分）"
+                title = f"第 {n} 批 · 原始存档（含其他轮次）"
             elif isinstance(n, str):
                 batch_no, iteration, *_ = n.split("-")
                 scope = "全部差异" if n.endswith("-all") else "新增差异"

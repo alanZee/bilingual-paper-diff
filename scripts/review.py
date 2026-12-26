@@ -448,7 +448,7 @@ def main():
     parser.add_argument("--manuscript", type=Path, help="独立 HTML 所对应的项目手稿")
     parser.add_argument("--foreground", action="store_true", help="前台运行，Ctrl-C 停止")
     parser.add_argument("--round", type=int, default=1, help="第几轮，默认第 1 轮")
-    parser.add_argument("--original", action="store_true", help="读取拆分前的原始批次")
+    parser.add_argument("--original", action="store_true", help="读取原始存档及其审阅记录")
     parser.add_argument("--total", action="store_true", help="读取该轮的全部差异")
     parser.add_argument("--batch", type=int, nargs="+", help="读取单批记录或标记一个或多个批次")
     args = parser.parse_args()

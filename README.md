@@ -122,6 +122,8 @@ python3 scripts/manuscript.py start /project/main.tex --next --reviewed no
 
 ### 分批查看
 
+除非用户明确要求，每批、每轮都应单独修改和出稿。并行审阅只允许审阅和修订同时进行。动笔前确定本轮范围和起点，出稿前核对 Git 差异及图件。发现其他轮次的修改混入时，先纠正范围再发布。
+
 默认不显示批次列表。你可以继续审阅这一批，同时让代理先改下一批。只需告诉代理“你先继续下一批修订，我同步审阅，开启分批查看”，就能在同一页用下拉列表查看各批的新增差异。在同一篇手稿的连续审阅中，代理只在首次汇报时提示一次这个选项。
 
 在已启用本机按需服务的 macOS 上，第 5 批已单独发布时，按以下顺序操作。
@@ -145,7 +147,7 @@ python3 scripts/review.py read /project/main.tex --batch 5
 
 ### 隐藏已审查版本与多轮审阅
 
-开启分批查看后，左上角的“隐藏已审查版本”开关默认打开。关闭可找回已审轮次和被拆分取代的原始混合稿。开关只筛选列表，不切走当前正文，不修改批准或批注。在同一标签页内切换版本时保留开关选择。刷新可获取最新列表。全部审完后仍可关闭开关查看历史。
+开启分批查看后，左上角的“隐藏已审查版本”开关默认打开。关闭可查看已审轮次和历史存档。开关只筛选列表，不切走当前正文，不修改批准或批注。在同一标签页内切换版本时保留开关选择。刷新可获取最新列表。全部审完后仍可关闭开关查看历史。
 
 只有作者明确确认某轮已审完，才用 `mark-reviewed` 标记。聊天批注、无批注、逐项批准或换批均不自动标记整轮。省略 `--round` 时只指第 1 轮。标记按手稿和轮次隔离，反悔可用 `mark-pending`。命令不修改起点、不出稿。
 
@@ -157,20 +159,15 @@ python3 scripts/review.py read /project/main.tex --batch 2 --round 2
 
 每轮**新增差异**只比对该轮开始和结束时的文件。**全部差异**需独立提供仅含本批修改的完整对照基线，不能将中间其他批的修改计入本批。只有明确要求才用 `rounds.py add … --total` 加入累计入口，另传 `--before` 和 `--after`。后者必须与已添加的该轮终稿一致。读取时用 `review.py read … --batch N --round R --total`。
 
-**拆分示例**　已发布的第 4 批混入第 2 批第 2 轮修改。第 5 批已按 `--batch-list 5` 记录起点，且与原第 4 批终稿相同。请先核对独立材料中每处修改的归属，包括同名图片的内容。各输入目录的入口文件名须相同，带齐静态引用的源文件和图片。只对可信输入使用编译选项。
+**先单独处理早先批次的反馈**　假设第 5 批已记录起点，尚未动笔。现在要先处理第 3 批的反馈。请从该起点单独完成第 3 批第 2 轮，核对这轮只包含对应的修改。各输入目录的入口文件名须相同，带齐静态引用的源文件和图片。只对可信输入使用编译选项。
 
 ```bash
-# 原始第 4 批起点 → 只处理第 2 批反馈后的中间稿 → 原始第 4 批终点
-python3 scripts/rounds.py split /project/main.tex --batch 4 --first 2.2 --before /old/main.tex --middle /second-round/main.tex --compile pdflatex
-
 # 在第 5 批原起点之后先完成第 3 批第 2 轮，单独发布
 python3 scripts/rounds.py add /project/main.tex --version 3.2 --from-start --after /third-round/main.tex --compile pdflatex
 
 # 在上述中间稿基础上完成第 5 批，首次出稿只展示该轮之后的改动
 python3 scripts/manuscript.py build /project/main.tex --after-round 3.2 --live --compile pdflatex
 ```
-
-`split` 对照原始网页保存的 Git 差异核验起止源码。若当前批起点与原版终点不同，显式提供 `--after /original-end/main.tex`。两份独立页面均生成后才更新列表。`review.py read … --batch 4` 读取拆分后的第 4 批，加 `--original` 读取混合版本。原页的批准和批注仍在原位置，不自动分派给新页面。
 
 `--from-start` 仅用于已经开启但尚未出稿的分批修订。保留该中间目录直到随后的 `build --after-round` 成功，工具核对中间稿及图片并记录展示基准，保留原始起点。同批重建可直接 `build`。无需重新 `start`。若只需补充一轮历史增量，可用 `rounds.py add … --version N.R --before … --after …`。已有编号不可覆盖。每轮独立网页会占用存储空间，结束分批展示后按项目内存储规则清理。
 
