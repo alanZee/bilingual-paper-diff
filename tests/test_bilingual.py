@@ -104,6 +104,16 @@ class Bilingual(unittest.TestCase):
                          (r"\begin{equation}\BpdOldMath{a}\end{equation}",
                           r"\begin{equation}\BpdNewMath{b}\end{equation}"))
 
+    def test_changed_math_table_keeps_both_tables_intact(self):
+        x = r"\begin{tabular}{lr}Flow & $L$ \\ A & $2\pi$ \\ \end{tabular}"
+        y = x.replace("{lr}", "{ll}").replace("$L$", "Grid").replace(r"$2\pi$", r"$32\times32$")
+        a,b,_,en,zh = self.parts([x,y],["",""],"equation")
+        self.assertEqual((len(a),a),(1,b))
+        for col in (en,zh):
+            self.assertIn(x.replace("&","&amp;"),col)
+            self.assertIn(y.replace("&","&amp;"),col)
+        self.assertEqual(render.diff(x,y,anchor=["anchor","en"],approvals={a[0]}),y)
+
     def test_changed_table_shape(self):
         x=r"\begin{tabular}{lr}One & 1 \\ \end{tabular}"
         y=x.replace(r"\end",r"Two & 2 \\ \end")

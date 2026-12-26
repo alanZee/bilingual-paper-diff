@@ -30,7 +30,10 @@ a=1\\b=2
 \end{gather*}
 \begin{align}
 x&=2\label{h}\\y&=7\label{i}
-\end{align}"""
+\end{align}
+
+See \href{https://example.org/data}{Dataset} and Eq. \eqref{a}.
+% 中文：见 \href{https://example.org/data}{数据集} 和式 \eqref{a}。"""
 a = {'m.tex':source}
 b = {'m.tex':source.replace('y&=7','y&=8')}
 rows, keys, meta = manuscript.rows(a, b,'m.tex','test',({},{}),[])
@@ -53,6 +56,12 @@ print(render.document(data,anchors=keys,info=dict(meta=meta,git=True,sources=b,i
           [...unit.querySelectorAll('.eq-number')].filter(tag=>tag.getClientRects().length).map(tag=>tag.textContent)));
         const original=view==='old';
         const both=view==='inline'||view==='block';
+        // A link shows its label, while a cross-reference follows the selected version.
+        const paragraph=page.locator('.paper.'+lang+' .unit').filter({hasText:lang==='en'?'See ':'见 '});
+        const text=await paragraph.innerText();
+        assert.ok(text.includes(lang==='en'?'Dataset':'数据集'),text);
+        assert.ok(!text.includes('example.org'),text);
+        assert.equal(await paragraph.locator('.crossref:visible').innerText(),original?'(1)':'(2)');
         assert.deepEqual(tags,[
           original?['(1)','(2)']:['(2)','(3)'], ['(A.1)'], ['(4)'], ['(5a)','(5b)'], ['(7)'], [],
           both?['(9)','(10)','(8)','(9)']:original?['(9)','(10)']:['(8)','(9)']

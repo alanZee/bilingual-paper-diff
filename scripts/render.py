@@ -41,6 +41,7 @@ def diff(old, new, whole=False, anchor=None, approvals=None, changes=None):
     else:
         # Keep a complex environment valid on both sides of the comparison.
         whole = whole or bool(a or b) or any(
+            objects.TABLE.fullmatch(t.strip()) or
             re.match(r"^(?:\\begin\{|\$\$|\\\[)",t.strip()) and objects.readable(esc(t))==esc(t)
             for t in (old,new))
         a, b = ([old], [new]) if whole else (TOKEN.findall(old), TOKEN.findall(new))

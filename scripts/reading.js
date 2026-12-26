@@ -142,7 +142,7 @@
         const [,cmd,body,other]=tag;
         if(cmd==='label')continue;
         if(cmd==='hyperref'){frag.append(document.createTextNode(body));continue}
-        if(/ref|cite/.test(cmd)){
+        if(/^(?:eqref|ref|autoref|cite[a-z]*)$/.test(cmd)){
           const primary=reference(cmd,body,index);
           const ref=span('crossref',primary);
           if(index===next && primary!==reference(cmd,body,old)){
