@@ -59,6 +59,10 @@ def compile_pages(main, before, after, assets, engine, accepted=None, indexes=No
             populate(work,files,images)
             if version=="diff":
                 populate(work/"bpd-original",{},pictures)
+            # TEXINPUTS also finds local styles in the source tree. On the first
+            # pass, shadow transient files that an editor may still be writing.
+            for suffix in (".out", ".toc", ".lof", ".lot", ".loa"):
+                (work / (main.stem + suffix)).touch()
             proc = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=200)
             output = work/(main.stem+".pdf")

@@ -38,6 +38,39 @@ a = 4
 
 
 class ObjectTests(unittest.TestCase):
+    @unittest.skipUnless(all(shutil.which(p) for p in ("pdflatex", "latexmk", "latexdiff"))
+                         and find_spec("PIL") and find_spec("pypdfium2"), "Optional TeX workflow")
+    def test_workspace_bookmarks_and_contents_are_not_inputs(self):
+        from unittest.mock import patch
+        import facsimile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            main = root / "article.v2.tex"
+            source = r"""\documentclass{article}
+\usepackage{localtest}
+\usepackage{hyperref}
+\begin{document}
+\tableofcontents
+\section{Sample}\label{sec:sample}
+One observation.
+\end{document}
+"""
+            main.write_text(source)
+            (root / "localtest.sty").write_text(r"\ProvidesPackage{localtest}")
+            # Freeze an editor's build partway through its bookmark and contents writes.
+            main.with_suffix(".out").write_text(r"\BOOKMARK [1][-]{section.1}{Partial")
+            main.with_suffix(".toc").write_text(r"\errmessage{Foreign contents}")
+            workspace = {p.name: p.read_bytes() for p in root.iterdir()}
+            indexes = {}
+            with patch.object(facsimile, "image_page", return_value=""):
+                facsimile.compile_pages(main, {main.name: source},
+                                        {main.name: source.replace("One observation", "Two observations")},
+                                        ({}, {}), "pdflatex", indexes=indexes)
+            self.assertEqual(set(indexes), {"old", "diff", "new"})
+            for index in indexes.values():
+                self.assertEqual(index["labels"]["sec:sample"], "1")
+            self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()}, workspace)
+
     @unittest.skipUnless(find_spec("PIL"), "Optional image previews")
     def test_zoom_preserves_figure_detail(self):
         import base64
