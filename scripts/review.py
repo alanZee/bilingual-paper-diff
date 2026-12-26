@@ -168,9 +168,18 @@ class Store:
             raise Conflict("稿件或轮次已变，请使用新链接")
         return page
 
+    def offline(self, version=None):
+        """Supply math styles to older pages without changing the stored version."""
+        page = self.source(version)
+        head = page[:page.find("</head>")]
+        if ".inline-math math" in head and 'mathvariant="bold-italic"' not in head:
+            style = Path(__file__).with_name("math.css").read_text(encoding="utf-8")
+            page = page.replace("</head>", "<style>" + style + "</style></head>", 1)
+        return page
+
     def html(self, version=None):
         """Adapt only the in-memory copy, including older interactive pages."""
-        page = self.source(version)
+        page = self.offline(version)
         head, _, rest = page.rpartition("<script>")
         script, _, tail = rest.partition("</script>")
         original = script_hash(script)
@@ -313,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, "ready")
         if self.allowed("offline.html"):
             try:
-                page = self.store.source(self.version)
+                page = self.store.offline(self.version)
                 return self.reply(200, page, "text/html", download=True)
             except (OSError, ValueError):
                 return self.reply(409)

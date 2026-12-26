@@ -56,6 +56,16 @@ class Handoff(unittest.TestCase):
         newer.write_text(self.page.read_text().replace(self.first["epoch"], "0"*24))
         self.assertEqual(review.Store(newer, self.folder).read()["notes"], {})
 
+    def test_math_style_reaches_old_pages_without_rewriting_them(self):
+        original = self.page.read_text()
+        stamp = review.sha256(original.encode()).hexdigest()
+        style = 'mathvariant="bold-italic"'
+        for page in (self.store.html(stamp), self.store.offline(stamp)):
+            self.assertIn(style, page.partition("</head>")[0])
+            self.assertEqual(review.settings(page), review.settings(original))
+        self.assertEqual(self.store.source(stamp), original)
+        self.assertFalse(self.store.path.exists())
+
     def test_only_live_page_gets_connection(self):
         page = self.store.html()
         self.assertIn("connect-src 'self'", page)

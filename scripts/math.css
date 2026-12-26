@@ -1,0 +1,21 @@
+/* Use real bold faces and keep the source characters selectable in native MathML. */
+.katex math :is([mathvariant="bold"],[mathvariant="bold-italic"]) {
+  font-family:"Times New Roman","Liberation Serif",serif;
+  font-weight:700;
+  font-style:normal;
+  text-transform:none;
+}
+.katex math mi[mathvariant="bold-italic"] {font-style:italic}
+.katex math mi[mathvariant="normal"] {font-style:normal;font-weight:400;text-transform:none}
+/* Text decoration stops at the inline-block. Follow the formula even when scrolled. */
+body:has(#inline:checked,#block:checked) del .inline-math>.katex {
+  display:inline-block;
+  position:relative;
+}
+body:has(#inline:checked,#block:checked) del .inline-math>.katex::after {
+  content:"";
+  position:absolute;
+  inset:50% 0 auto;
+  border-top:.075em solid currentColor;
+  pointer-events:none;
+}

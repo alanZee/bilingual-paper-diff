@@ -211,6 +211,7 @@ def shell(data, body, view, modes, native=False, info=None, extra=""):
     style += "\n" + Path(__file__).with_name("desk.css").read_text(encoding="utf-8")
     script = Path(__file__).with_name("desk.js").read_text(encoding="utf-8") + "\n" + script
     if info.get("git") and any(name.endswith(".tex") for name in info.get("sources",{})):
+        style += "\n" + Path(__file__).with_name("math.css").read_text(encoding="utf-8")
         vendor = Path(__file__).with_name("vendor")
         library = (vendor/"katex.min.js").read_text(encoding="utf-8")
         license = (vendor/"KaTeX-LICENSE.txt").read_text(encoding="utf-8")
